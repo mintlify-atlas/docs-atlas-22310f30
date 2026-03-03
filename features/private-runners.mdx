@@ -277,7 +277,7 @@ Cache Terraform providers and modules:
     key: terraform-${{ hashFiles('**/.terraform.lock.hcl') }}
 ```
 
-See [caching strategies](/guides/caching-strategies) for more options.
+Caching providers and modules can significantly speed up Terraform runs.
 
 ### Parallel execution
 
@@ -349,7 +349,7 @@ Monitor runner health and usage:
   <Card title="GitHub Actions setup" icon="github" href="/setup/github-actions">
     Configure GitHub Actions runners
   </Card>
-  <Card title="Caching strategies" icon="database" href="/guides/caching-strategies">
+  <Card title="Configuration" icon="gear" href="/configuration/github-actions-workflow">
     Optimize runner performance
   </Card>
   <Card title="Security" icon="lock" href="/self-hosting/configuration">

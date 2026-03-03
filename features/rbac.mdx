@@ -226,7 +226,7 @@ projects:
       - approval_count: 0  # No approvals needed
 ```
 
-See [project-level roles](/guides/project-level-roles) for details.
+Configure apply requirements per project to control who can apply changes.
 
 ## Branch protection
 
@@ -265,7 +265,7 @@ terraform/prod/**  @myorg/platform
 terraform/team-a/**  @myorg/team-a
 ```
 
-See [CODEOWNERS guide](/guides/codeowners) for integration details.
+CODEOWNERS integrates with GitHub's built-in code review requirements.
 
 ## Role examples
 
@@ -419,13 +419,13 @@ opa eval -i test-input.json -d access.rego "data.digger.allow"
   <Card title="OPA policies" icon="file-contract" href="/features/opa-policies">
     Learn more about policy syntax
   </Card>
-  <Card title="Project roles" icon="user-tag" href="/guides/project-level-roles">
+  <Card title="Configuration" icon="gear" href="/configuration/digger-yml">
     Configure per-project permissions
   </Card>
-  <Card title="CODEOWNERS" icon="code" href="/guides/codeowners">
-    Integrate with CODEOWNERS
+  <Card title="Workflows" icon="diagram-project" href="/concepts/workflows">
+    Understand workflow automation
   </Card>
-  <Card title="Apply requirements" icon="check-circle" href="/guides/apply-requirements">
-    Set approval requirements
+  <Card title="Locking" icon="lock" href="/features/locking">
+    Prevent concurrent modifications
   </Card>
 </CardGroup>
