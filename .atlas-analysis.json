@@ -1,0 +1,147 @@
+{
+  "projectType": "infrastructure",
+  "projectName": "Digger",
+  "projectDescription": "An open source IaC orchestration tool that runs Terraform in your existing CI pipeline.",
+  "theme": "aspen",
+  "primaryColor": "#8101E4",
+  "lightColor": "#AF48FF",
+  "darkColor": "#8101E4",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "architecture"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/cli",
+              "concepts/orchestrator",
+              "concepts/projects",
+              "concepts/workflows"
+            ]
+          },
+          {
+            "group": "Setup",
+            "pages": [
+              "setup/github-actions",
+              "setup/aws",
+              "setup/gcp",
+              "setup/azure"
+            ]
+          },
+          {
+            "group": "Features",
+            "pages": [
+              "features/pr-automation",
+              "features/drift-detection",
+              "features/locking",
+              "features/opa-policies",
+              "features/rbac",
+              "features/private-runners"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/digger-yml",
+              "configuration/github-actions-workflow",
+              "configuration/environment-variables",
+              "configuration/terragrunt"
+            ]
+          },
+          {
+            "group": "How-To Guides",
+            "pages": [
+              "guides/apply-on-merge",
+              "guides/multi-account-aws",
+              "guides/using-oidc",
+              "guides/custom-commands",
+              "guides/masking-sensitive-values",
+              "guides/using-checkov",
+              "guides/using-infracost"
+            ]
+          },
+          {
+            "group": "Self-Hosting",
+            "pages": [
+              "self-hosting/overview",
+              "self-hosting/docker-compose",
+              "self-hosting/kubernetes",
+              "self-hosting/railway",
+              "self-hosting/configuration"
+            ]
+          },
+          {
+            "group": "Troubleshooting",
+            "pages": [
+              "troubleshooting/common-issues",
+              "troubleshooting/action-errors",
+              "troubleshooting/debugging"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "CLI Commands",
+            "pages": [
+              "cli/overview",
+              "cli/default",
+              "cli/run-spec"
+            ]
+          },
+          {
+            "group": "Backend API",
+            "pages": [
+              "api/overview",
+              "api/authentication",
+              "api/projects",
+              "api/runs",
+              "api/locks"
+            ]
+          },
+          {
+            "group": "GitHub Action",
+            "pages": [
+              "action/inputs",
+              "action/outputs"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Run Terraform in existing CI pipeline",
+    "PR-level automation with plan/apply in comments",
+    "Drift detection and remediation",
+    "PR-level locks to prevent race conditions",
+    "OPA policy support for RBAC",
+    "Private runners using your CI infrastructure",
+    "Support for Terragrunt and multiple Terraform versions",
+    "Self-hostable orchestrator backend",
+    "Multi-cloud support (AWS, GCP, Azure)"
+  ],
+  "publicApiSurface": [
+    "digger default - Main CLI command for running in CI",
+    "digger run_spec - Run with orchestrator spec",
+    "GitHub Action: run-digger",
+    "Backend API: /repos/:namespace/projects",
+    "Backend API: /repos/:namespace/runs",
+    "Backend API: /repos/:namespace/locks",
+    "digger.yml configuration file",
+    "DIGGER_RUN_SPEC environment variable",
+    "Lock providers (DynamoDB, GCS, Azure)",
+    "Policy checker interface"
+  ]
+}
