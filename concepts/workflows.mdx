@@ -1,0 +1,374 @@
+---
+title: "Workflows"
+description: "Configure PR automation workflows and understand apply-before-merge vs apply-after-merge patterns"
+---
+
+Workflows define how Digger responds to Pull Request events and what commands to execute. They control the automation behavior for your infrastructure changes.
+
+## Workflow Structure
+
+A workflow consists of stages and configuration:
+
+```go
+type Workflow struct {
+    EnvVars       *TerraformEnvConfig      // Environment variables
+    Plan          *Stage                    // Plan stage steps
+    Apply         *Stage                    // Apply stage steps  
+    Configuration *WorkflowConfiguration    // Automation rules
+}
+
+type WorkflowConfiguration struct {
+    OnPullRequestPushed           []string  // When PR is opened/updated
+    OnPullRequestClosed           []string  // When PR is closed/merged
+    OnPullRequestConvertedToDraft []string  // When PR becomes draft
+    OnCommitToDefault             []string  // When pushing to main
+    SkipMergeCheck                bool      // Allow apply on non-mergeable PRs
+}
+```
+
+## Default Workflow
+
+If no workflow is specified, Digger uses this default:
+
+```go
+func defaultWorkflow() *Workflow {
+    return &Workflow{
+        Configuration: &WorkflowConfiguration{
+            OnCommitToDefault:             []string{"digger unlock"},
+            OnPullRequestPushed:           []string{"digger plan"},
+            OnPullRequestConvertedToDraft: []string{},
+            OnPullRequestClosed:           []string{"digger unlock"},
+            SkipMergeCheck:                false,
+        },
+        Plan: &Stage{
+            Steps: []Step{
+                {Action: "init", ExtraArgs: []string{}},
+                {Action: "plan", ExtraArgs: []string{}},
+            },
+        },
+        Apply: &Stage{
+            Steps: []Step{
+                {Action: "init", ExtraArgs: []string{}},
+                {Action: "apply", ExtraArgs: []string{}},
+            },
+        },
+    }
+}
+```
+
+<Note>
+The default workflow runs `digger plan` on every PR push and unlocks projects when PRs are closed.
+</Note>
+
+## Custom Workflows
+
+Define custom workflows in your `digger.yml`:
+
+```yaml
+workflows:
+  default:
+    on_pull_request_pushed: [digger plan]
+    on_pull_request_closed: [digger unlock]
+    on_commit_to_default: [digger unlock]
+    
+  production:
+    on_pull_request_pushed: [digger plan]
+    on_pull_request_closed: [digger unlock] 
+    on_commit_to_default: [digger unlock]
+    plan:
+      steps:
+        - init:
+            extra_args: ["-backend-config=prod.tfbackend"]
+        - plan:
+            extra_args: ["-var-file=prod.tfvars"]
+    apply:
+      steps:
+        - init:
+            extra_args: ["-backend-config=prod.tfbackend"]
+        - apply:
+            extra_args: ["-var-file=prod.tfvars"]
+```
+
+Assign workflows to projects:
+
+```yaml
+projects:
+  - name: production
+    dir: infrastructure/prod
+    workflow: production
+    
+  - name: staging  
+    dir: infrastructure/staging
+    workflow: default
+```
+
+## Apply Patterns
+
+Digger supports two main patterns for applying infrastructure changes:
+
+<Accordion title="Apply Before Merge (Default)">
+  Changes are applied **before** the PR is merged:
+
+  ```yaml
+  apply_after_merge: false  # This is the default
+  
+  workflows:
+    default:
+      on_pull_request_pushed: [digger plan]
+      on_pull_request_closed: [digger unlock]
+  ```
+
+  **Flow:**
+  1. Open PR → Digger runs `plan`
+  2. Review plan output
+  3. Comment `digger apply` → Changes applied
+  4. Merge PR after successful apply
+
+  **Advantages:**
+  - See infrastructure changes before code merge
+  - Roll back by closing PR if apply fails
+  - Infrastructure and code stay in sync
+
+  **Use when:**
+  - You want to validate infrastructure changes before merging code
+  - Your team reviews infrastructure changes carefully
+  - You follow a GitOps workflow
+</Accordion>
+
+<Accordion title="Apply After Merge">
+  Changes are applied **after** the PR is merged:
+
+  ```yaml
+  apply_after_merge: true
+  
+  workflows:
+    default:
+      on_pull_request_pushed: [digger plan]
+      on_pull_request_closed: [digger unlock]
+      on_commit_to_default: [digger apply]
+  ```
+
+  **Flow:**
+  1. Open PR → Digger runs `plan`
+  2. Review plan output
+  3. Merge PR
+  4. Push to main → Digger runs `apply`
+
+  **Advantages:**
+  - Code must be reviewed/approved before infrastructure changes
+  - Follows traditional CI/CD patterns
+  - Prevents infrastructure drift from code
+
+  **Use when:**
+  - You want code review before infrastructure changes
+  - Following conventional deployment pipelines
+  - Infrastructure changes should match merged code
+</Accordion>
+
+## Workflow Steps
+
+Each stage (plan/apply) consists of steps:
+
+```go
+type Step struct {
+    Action    string    // init, plan, apply, run
+    Value     string    // For 'run' action, the command
+    ExtraArgs []string  // Additional arguments
+    Shell     string    // Shell to use for 'run' actions
+}
+
+type Stage struct {
+    Steps       []Step
+    FilterRegex *string  // Regex to filter output
+}
+```
+
+### Available Actions
+
+<Accordion title="init">
+  Initialize Terraform/Terragrunt:
+
+  ```yaml
+  plan:
+    steps:
+      - init:
+          extra_args: ["-upgrade"]
+  ```
+
+  Executes: `terraform init -upgrade`
+</Accordion>
+
+<Accordion title="plan">
+  Generate execution plan:
+
+  ```yaml
+  plan:
+    steps:
+      - init
+      - plan:
+          extra_args: ["-var-file=prod.tfvars", "-out=plan.tfplan"]
+  ```
+
+  Executes: `terraform plan -var-file=prod.tfvars -out=plan.tfplan`
+</Accordion>
+
+<Accordion title="apply">
+  Apply infrastructure changes:
+
+  ```yaml
+  apply:
+    steps:
+      - init
+      - apply:
+          extra_args: ["-auto-approve"]
+  ```
+
+  Executes: `terraform apply -auto-approve`
+</Accordion>
+
+<Accordion title="run">
+  Execute custom shell commands:
+
+  ```yaml
+  plan:
+    steps:
+      - init
+      - run: echo "Running plan..."
+      - plan
+      - run: ./scripts/notify-team.sh
+  ```
+
+  Use for pre/post-processing, notifications, or validation scripts.
+</Accordion>
+
+## Environment Variables
+
+Set environment variables at the workflow level:
+
+```yaml
+workflows:
+  production:
+    env_vars:
+      state:
+        - name: AWS_REGION
+          value: us-east-1
+        - name: AWS_PROFILE  
+          value_from: PROD_AWS_PROFILE
+          
+      commands:
+        - name: TF_VAR_environment
+          value: production
+        - name: TF_VAR_db_password
+          value_from: DB_PASSWORD
+```
+
+Environment variable types:
+
+```go
+type EnvVar struct {
+    Name      string  // Variable name
+    ValueFrom string  // Source from CI environment
+    Value     string  // Literal value
+}
+```
+
+<Info>
+Use `value_from` to reference secrets stored in your CI environment. Digger will populate the variable from the specified environment variable.
+</Info>
+
+### Variable Scopes
+
+- **state** - Used during `terraform init` for backend configuration
+- **commands** - Used during `terraform plan/apply`
+
+Digger collects these into environment maps:
+
+```go
+func CollectTerraformEnvConfig(envs *TerraformEnvConfig, performInterpolation bool) (map[string]string, map[string]string) {
+    stateEnvVars := map[string]string{}
+    commandEnvVars := map[string]string{}
+    
+    for _, envvar := range envs.State {
+        if envvar.Value != "" {
+            stateEnvVars[envvar.Name] = envvar.Value
+        } else if envvar.ValueFrom != "" {
+            stateEnvVars[envvar.Name] = os.Getenv(envvar.ValueFrom)
+        }
+    }
+    // ...
+}
+```
+
+## Merge Requirements
+
+Control when applies can execute:
+
+```yaml
+workflows:
+  production:
+    skip_merge_check: false  # Default
+```
+
+When `skip_merge_check` is `false`, Digger validates:
+
+```go
+isMergeable, err := prService.IsMergeable(*job.PullRequestNumber)
+if !isMergeable && !isMerged && !job.SkipMergeCheck {
+    return fmt.Errorf("cannot perform Apply since the PR is not currently mergeable")
+}
+```
+
+<Note>
+Set `skip_merge_check: true` to allow applies on non-mergeable PRs. Useful for emergency fixes or when PR checks are not blocking mergeability.
+</Note>
+
+## Draft PR Handling
+
+Control whether draft PRs trigger workflows:
+
+```yaml
+allow_draft_prs: false  # Default
+```
+
+When disabled, Digger skips draft PRs:
+
+```go
+if !config.AllowDraftPRs && isDraft && (action == "opened" || action == "synchronize") {
+    return nil
+}
+```
+
+## Output Filtering
+
+Filter Terraform output with regex:
+
+```yaml
+workflows:
+  default:
+    plan:
+      steps:
+        - init
+        - plan
+      filter_regex: "^(Plan:|No changes)"
+```
+
+Useful for reducing noise in PR comments when you have large plans.
+
+## Workflow Assignment Priority
+
+Workflows are assigned to projects in this order:
+
+1. **Project-specific workflow** - Defined in project configuration
+2. **Default workflow** - Named "default" in workflows section  
+3. **Built-in default** - Digger's hardcoded default
+
+Digger validates workflow assignments during config loading:
+
+```go
+for _, p := range config.Projects {
+    _, ok := config.Workflows[p.Workflow]
+    if !ok {
+        return fmt.Errorf("workflow '%s' not found for project '%s'", p.Workflow, p.Name)
+    }
+}
+```

@@ -1,0 +1,334 @@
+---
+title: 'Projects API'
+description: 'Manage infrastructure projects via the API'
+---
+
+## List Projects
+
+Retrieve all projects for your organization.
+
+```bash
+GET /api/projects
+```
+
+### Headers
+
+<ParamField header="Authorization" type="string" required>
+  Bearer token for authentication
+</ParamField>
+
+<ParamField header="X-Organisation-Id" type="string" required>
+  Your organization's external ID
+</ParamField>
+
+<ParamField header="X-Organisation-Source" type="string" required>
+  The source of the organization ID (e.g., `github`)
+</ParamField>
+
+### Response
+
+<ResponseField name="result" type="array">
+  Array of project objects
+  
+  <ResponseField name="id" type="integer">
+    Unique project identifier
+  </ResponseField>
+  
+  <ResponseField name="name" type="string">
+    Project name
+  </ResponseField>
+  
+  <ResponseField name="directory" type="string">
+    Project directory path
+  </ResponseField>
+  
+  <ResponseField name="organisation_id" type="integer">
+    Organization ID the project belongs to
+  </ResponseField>
+  
+  <ResponseField name="organisation_name" type="string">
+    Organization name
+  </ResponseField>
+  
+  <ResponseField name="repo_full_name" type="string">
+    Full repository name (e.g., `owner/repo`)
+  </ResponseField>
+  
+  <ResponseField name="is_in_main_branch" type="boolean">
+    Whether the project exists in the main branch
+  </ResponseField>
+  
+  <ResponseField name="is_generated" type="boolean">
+    Whether the project is auto-generated
+  </ResponseField>
+  
+  <ResponseField name="drift_enabled" type="boolean">
+    Whether drift detection is enabled
+  </ResponseField>
+  
+  <ResponseField name="drift_status" type="string">
+    Current drift status: `no drift`, `new drift`, or `acknowledged drift`
+  </ResponseField>
+  
+  <ResponseField name="latest_drift_check" type="string">
+    Timestamp of the last drift check
+  </ResponseField>
+  
+  <ResponseField name="last_activity_timestamp" type="string">
+    Timestamp of last activity
+  </ResponseField>
+</ResponseField>
+
+### Example Request
+
+```bash
+curl -X GET \
+  https://your-digger-instance.com/api/projects \
+  -H "Authorization: Bearer t:your-token" \
+  -H "X-Organisation-Id: org-123" \
+  -H "X-Organisation-Source: github"
+```
+
+### Example Response
+
+```json
+{
+  "result": [
+    {
+      "id": 1,
+      "name": "production-infra",
+      "directory": "terraform/production",
+      "organisation_id": 42,
+      "organisation_name": "My Company",
+      "repo_full_name": "mycompany/infrastructure",
+      "is_in_main_branch": true,
+      "is_generated": false,
+      "drift_enabled": true,
+      "drift_status": "no drift",
+      "latest_drift_check": "2026-03-03T10:30:00Z",
+      "last_activity_timestamp": "2026-03-03T10:30:00Z"
+    }
+  ]
+}
+```
+
+## Get Project Details
+
+Retrieve details for a specific project.
+
+```bash
+GET /api/projects/:project_id
+```
+
+### Path Parameters
+
+<ParamField path="project_id" type="integer" required>
+  The unique identifier of the project
+</ParamField>
+
+### Headers
+
+<ParamField header="Authorization" type="string" required>
+  Bearer token for authentication
+</ParamField>
+
+<ParamField header="X-Organisation-Id" type="string" required>
+  Your organization's external ID
+</ParamField>
+
+<ParamField header="X-Organisation-Source" type="string" required>
+  The source of the organization ID
+</ParamField>
+
+### Response
+
+Returns a single project object with the same fields as the list endpoint.
+
+### Example Request
+
+```bash
+curl -X GET \
+  https://your-digger-instance.com/api/projects/123 \
+  -H "Authorization: Bearer t:your-token" \
+  -H "X-Organisation-Id: org-123" \
+  -H "X-Organisation-Source: github"
+```
+
+### Example Response
+
+```json
+{
+  "id": 123,
+  "name": "production-infra",
+  "directory": "terraform/production",
+  "organisation_id": 42,
+  "organisation_name": "My Company",
+  "repo_full_name": "mycompany/infrastructure",
+  "is_in_main_branch": true,
+  "is_generated": false,
+  "drift_enabled": true,
+  "drift_status": "no drift",
+  "latest_drift_check": "2026-03-03T10:30:00Z",
+  "last_activity_timestamp": "2026-03-03T10:30:00Z"
+}
+```
+
+## Update Project
+
+Update project configuration.
+
+```bash
+PUT /api/projects/:project_id
+```
+
+### Path Parameters
+
+<ParamField path="project_id" type="integer" required>
+  The unique identifier of the project
+</ParamField>
+
+### Headers
+
+<ParamField header="Authorization" type="string" required>
+  Bearer token for authentication
+</ParamField>
+
+<ParamField header="X-Organisation-Id" type="string" required>
+  Your organization's external ID
+</ParamField>
+
+<ParamField header="X-Organisation-Source" type="string" required>
+  The source of the organization ID
+</ParamField>
+
+### Body Parameters
+
+<ParamField body="drift_enabled" type="boolean" required>
+  Enable or disable drift detection for this project
+</ParamField>
+
+### Example Request
+
+```bash
+curl -X PUT \
+  https://your-digger-instance.com/api/projects/123 \
+  -H "Authorization: Bearer t:your-token" \
+  -H "X-Organisation-Id: org-123" \
+  -H "X-Organisation-Source: github" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "drift_enabled": true
+  }'
+```
+
+### Example Response
+
+```json
+{
+  "id": 123,
+  "name": "production-infra",
+  "drift_enabled": true,
+  "drift_status": "no drift"
+}
+```
+
+## List Projects for Repository
+
+Get all projects in a specific repository.
+
+```bash
+GET /repos/:repo/projects
+```
+
+### Path Parameters
+
+<ParamField path="repo" type="string" required>
+  Repository name (e.g., `mycompany/infrastructure`)
+</ParamField>
+
+### Headers
+
+<ParamField header="Authorization" type="string" required>
+  Bearer token for authentication
+</ParamField>
+
+### Response
+
+Returns an array of project objects for the specified repository.
+
+### Example Request
+
+```bash
+curl -X GET \
+  https://your-digger-instance.com/repos/mycompany%2Finfrastructure/projects \
+  -H "Authorization: Bearer t:your-token"
+```
+
+### Example Response
+
+```json
+[
+  {
+    "id": 1,
+    "name": "production-infra",
+    "directory": "terraform/production",
+    "repo_full_name": "mycompany/infrastructure"
+  },
+  {
+    "id": 2,
+    "name": "staging-infra",
+    "directory": "terraform/staging",
+    "repo_full_name": "mycompany/infrastructure"
+  }
+]
+```
+
+## List Projects for Organization
+
+Get all projects in an organization.
+
+```bash
+GET /orgs/:organisation/projects
+```
+
+### Path Parameters
+
+<ParamField path="organisation" type="integer" required>
+  Organization ID
+</ParamField>
+
+### Headers
+
+<ParamField header="Authorization" type="string" required>
+  Bearer token for authentication
+</ParamField>
+
+### Response
+
+<ResponseField name="projects" type="array">
+  Array of project objects ordered by repository and name
+</ResponseField>
+
+### Example Request
+
+```bash
+curl -X GET \
+  https://your-digger-instance.com/orgs/42/projects \
+  -H "Authorization: Bearer t:your-token"
+```
+
+### Example Response
+
+```json
+{
+  "projects": [
+    {
+      "id": 1,
+      "name": "production-infra",
+      "directory": "terraform/production",
+      "organisation_id": 42,
+      "repo_full_name": "mycompany/infrastructure"
+    }
+  ]
+}
+```

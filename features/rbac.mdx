@@ -1,0 +1,431 @@
+---
+title: Role-based access control
+description: Control who can run Terraform operations using team-based permissions and approval requirements
+---
+
+Digger's RBAC (Role-Based Access Control) system allows you to control who can run Terraform commands based on their team membership, approvals, and other criteria.
+
+## How RBAC works
+
+RBAC in Digger is implemented through:
+
+1. **Team detection** - Identifies user's team memberships from VCS
+2. **Policy evaluation** - Checks OPA policies with user context
+3. **Approval tracking** - Monitors PR approvals and approval teams
+4. **Access decisions** - Allows or denies operations based on rules
+
+<Note>
+RBAC is built on top of OPA policies, giving you full flexibility to define access rules.
+</Note>
+
+## Team membership
+
+Digger automatically detects team membership from your VCS:
+
+### GitHub teams
+
+Digger reads GitHub team membership via the GitHub API:
+
+```go
+// Teams are fetched from GitHub organization
+teams := orgService.GetUserTeams(ctx, username)
+// Returns: ["infrastructure", "platform", "sre"]
+```
+
+### GitLab groups
+
+Similarly for GitLab:
+
+```go
+groups := gitlabService.GetUserGroups(ctx, username)
+// Returns: ["ops", "devops", "maintainers"]
+```
+
+## Access policy structure
+
+Access policies receive user and context information:
+
+```json
+{
+  "scmOrganisation": "myorg",
+  "scmRepository": "infrastructure",
+  "projectName": "prod-vpc",
+  "projectDir": "terraform/prod/vpc",
+  "command": "apply",
+  "prNumber": 123,
+  "requestedBy": "alice",
+  "teams": ["developers", "infrastructure"],
+  "approvals": ["bob", "charlie"],
+  "approvalTeams": ["team-leads", "architects"],
+  "planPolicyViolations": []
+}
+```
+
+## Common RBAC patterns
+
+### Team-based permissions
+
+```rego
+package digger
+
+default allow = false
+
+# Infrastructure team can do anything
+allow {
+    "infrastructure" in input.teams
+}
+
+# Developers can only plan in dev/staging
+allow {
+    "developers" in input.teams
+    input.command == "plan"
+    startswith(input.projectName, "dev-") or startswith(input.projectName, "staging-")
+}
+
+# SRE team can apply in all environments
+allow {
+    "sre" in input.teams
+    input.command in ["plan", "apply"]
+}
+```
+
+### Approval requirements
+
+```rego
+package digger
+
+default allow = true
+
+# Production requires approval from team leads
+allow {
+    startswith(input.projectName, "prod-")
+    input.command == "apply"
+    "team-leads" in input.approvalTeams
+}
+
+# Destroying resources requires 2 approvals
+allow {
+    input.command == "destroy"
+    count(input.approvals) >= 2
+}
+```
+
+### Environment-based access
+
+```rego
+package digger
+
+default allow = false
+
+# Junior devs only in dev
+allow {
+    "junior-developers" in input.teams
+    startswith(input.projectName, "dev-")
+    input.command == "plan"
+}
+
+# Senior devs can apply in dev and staging
+allow {
+    "senior-developers" in input.teams
+    regex.match("^(dev|staging)-", input.projectName)
+}
+
+# Only platform team in production
+allow {
+    "platform" in input.teams
+    startswith(input.projectName, "prod-")
+}
+```
+
+### User-specific permissions
+
+```rego
+package digger
+
+default allow = false
+
+# Admins can do anything
+admins := ["alice", "bob"]
+
+allow {
+    input.requestedBy in admins
+}
+
+# Specific users for specific projects
+allow {
+    input.requestedBy == "charlie"
+    input.projectName == "charlie-sandbox"
+}
+```
+
+## Configuration
+
+Enable RBAC in your digger.yml:
+
+```yaml
+# Use OPA policies for RBAC
+policies:
+  access_policy_path: "policies/access.rego"
+
+projects:
+  - name: prod-vpc
+    # Project-specific settings
+```
+
+## Approval tracking
+
+Digger tracks PR approvals:
+
+```go
+// Get approvals from PR reviews
+approvals := prService.GetApprovals(ctx, prNumber)
+// Returns: ["user1", "user2"]
+
+// Get approval teams
+approvalTeams := prService.GetApprovalTeams(ctx, prNumber)
+// Returns: ["architects", "security"]
+```
+
+### Approval requirements
+
+Require specific number of approvals:
+
+```rego
+# Require 2 approvals for production applies
+allow {
+    startswith(input.projectName, "prod-")
+    input.command == "apply"
+    count(input.approvals) >= 2
+}
+```
+
+Require approvals from specific teams:
+
+```rego
+# Security team must approve infrastructure changes
+allow {
+    input.projectName == "shared-vpc"
+    input.command == "apply"
+    "security" in input.approvalTeams
+}
+```
+
+## Project-level roles
+
+Define roles per project in digger.yml:
+
+```yaml
+projects:
+  - name: prod-vpc
+    apply_requirements:
+      - approval_count: 2
+      - approval_teams: ["platform", "security"]
+    
+  - name: dev-sandbox
+    apply_requirements:
+      - approval_count: 0  # No approvals needed
+```
+
+See [project-level roles](/guides/project-level-roles) for details.
+
+## Branch protection
+
+Combine RBAC with branch protection:
+
+```yaml
+# Require approvals at GitHub level
+# .github/branch-protection.yml
+required_approving_review_count: 1
+required_reviews_from_code_owners: true
+```
+
+RBAC policies can then check approvals:
+
+```rego
+allow {
+    count(input.approvals) >= 1
+    input.command == "apply"
+}
+```
+
+## CODEOWNERS integration
+
+Use CODEOWNERS to require specific reviewers:
+
+```bash
+# .github/CODEOWNERS
+
+# Platform team owns production
+terraform/prod/**  @myorg/platform
+
+# Security reviews all IAM changes
+**/iam.tf  @myorg/security
+
+# Each team owns their namespace
+terraform/team-a/**  @myorg/team-a
+```
+
+See [CODEOWNERS guide](/guides/codeowners) for integration details.
+
+## Role examples
+
+### Read-only role
+
+```rego
+allow {
+    "read-only" in input.teams
+    input.command == "plan"
+}
+```
+
+### Apply-only role
+
+```rego
+allow {
+    "deployers" in input.teams
+    input.command in ["apply", "plan"]
+    "team-leads" in input.approvalTeams
+}
+```
+
+### Admin role
+
+```rego
+allow {
+    "admins" in input.teams
+    # No restrictions
+}
+```
+
+### Environment maintainers
+
+```rego
+allow {
+    "staging-maintainers" in input.teams
+    startswith(input.projectName, "staging-")
+}
+```
+
+## Audit logging
+
+Digger logs all access decisions:
+
+```go
+slog.Info("Access policy evaluated",
+    "user", requestedBy,
+    "project", projectName,
+    "command", command,
+    "allowed", allowed,
+    "reason", reason,
+)
+```
+
+Access audit logs via:
+
+- Backend API: `GET /api/audit-logs`
+- Database: `audit_logs` table
+- CI logs: Search for "Access policy evaluated"
+
+## Denied access messages
+
+Provide helpful messages when access is denied:
+
+```rego
+package digger
+
+default allow = false
+default message = "Access denied"
+
+allow {
+    "infrastructure" in input.teams
+}
+
+message = msg {
+    not "infrastructure" in input.teams
+    msg := "This operation requires membership in the 'infrastructure' team. Contact #platform on Slack."
+}
+```
+
+## Testing RBAC policies
+
+Test policies with sample inputs:
+
+```bash
+# test-input.json
+{
+  "projectName": "prod-vpc",
+  "command": "apply",
+  "requestedBy": "alice",
+  "teams": ["developers"],
+  "approvals": []
+}
+
+# Test policy
+opa eval -i test-input.json -d access.rego "data.digger.allow"
+# Output: false
+```
+
+## Best practices
+
+<CardGroup cols={2}>
+  <Card title="Principle of least privilege" icon="shield-halved">
+    Grant minimum necessary permissions, expand as needed
+  </Card>
+  <Card title="Use teams, not individuals" icon="users">
+    Avoid hardcoding usernames, use team membership instead
+  </Card>
+  <Card title="Require approvals for production" icon="check-double">
+    Always require peer review for production changes
+  </Card>
+  <Card title="Audit regularly" icon="clipboard-list">
+    Review access logs to ensure policies are working as intended
+  </Card>
+</CardGroup>
+
+## Troubleshooting
+
+<Accordion title="User teams not detected">
+  Check:
+  - GitHub App has `members:read` permission
+  - User is actually a member of the team
+  - Team is visible in organization settings
+  - Token has `read:org` scope (for personal tokens)
+</Accordion>
+
+<Accordion title="Approvals not counted">
+  Verify:
+  - PR reviews are in "approved" state
+  - Reviewers are team members (if checking approval teams)
+  - GitHub App can read PR reviews
+  - Approvals were added after policy evaluation
+</Accordion>
+
+<Accordion title="Policy denies unexpectedly">
+  Debug with:
+  ```yaml
+  env:
+    DIGGER_LOG_LEVEL: DEBUG
+  ```
+  
+  Check logs for:
+  - Input sent to policy
+  - Policy evaluation result
+  - Reason for denial
+</Accordion>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="OPA policies" icon="file-contract" href="/features/opa-policies">
+    Learn more about policy syntax
+  </Card>
+  <Card title="Project roles" icon="user-tag" href="/guides/project-level-roles">
+    Configure per-project permissions
+  </Card>
+  <Card title="CODEOWNERS" icon="code" href="/guides/codeowners">
+    Integrate with CODEOWNERS
+  </Card>
+  <Card title="Apply requirements" icon="check-circle" href="/guides/apply-requirements">
+    Set approval requirements
+  </Card>
+</CardGroup>

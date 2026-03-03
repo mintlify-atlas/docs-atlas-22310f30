@@ -1,0 +1,516 @@
+---
+title: Railway Deployment
+description: Deploy OpenTaco on Railway with one click using the official template
+---
+
+Railway provides the fastest way to deploy OpenTaco with automatic SSL, managed databases, and built-in monitoring. Use the official template to provision the complete stack in minutes.
+
+## Quick Deploy
+
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/FIg15a?referralCode=XA06uX&utm_medium=integration&utm_source=template&utm_campaign=generic)
+
+Click the button above to start deployment. You'll be prompted to configure required environment variables before Railway provisions your services.
+
+## Deployment Flow
+
+<Steps>
+  <Step title="Start from template">
+    Click the "Deploy on Railway" button above. Sign in to Railway or create an account if you don't have one.
+  </Step>
+
+  <Step title="Configure pre-deploy variables">
+    Railway will prompt you to set required environment variables before deployment:
+    
+    **WorkOS Credentials (for UI service):**
+    - `WORKOS_CLIENT_ID` - Your WorkOS client ID
+    - `WORKOS_API_KEY` - Your WorkOS API key
+    - `WORKOS_COOKIE_PASSWORD` - Random 32-character string for session encryption
+    - `WORKOS_WEBHOOK_SECRET` - Your WorkOS webhook secret
+    
+    **GitHub Configuration (for Orchestrator):**
+    - `GITHUB_ORG` - Your GitHub organization name
+    - `GITHUB_APP_ID` - GitHub App ID from app settings
+    - `GITHUB_APP_CLIENT_ID` - GitHub App client ID
+    - `GITHUB_APP_CLIENT_SECRET` - GitHub App client secret
+    - `GITHUB_APP_PRIVATE_KEY_BASE64` - Base64-encoded GitHub App private key
+    - `GITHUB_WEBHOOK_SECRET` - Webhook secret for GitHub App
+    
+    **E2B Credentials (for Sidecar):**
+    - `E2B_API_KEY` - Your E2B API key
+    - `E2B_BAREBONES_TEMPLATE_ID` - E2B template ID for sandbox execution
+    
+    <Tip>
+    Generate secure random strings:
+    ```bash
+    # On macOS/Linux
+    openssl rand -base64 32
+    
+    # On Windows (PowerShell)
+    -join ((65..90) + (97..122) + (48..57) | Get-Random -Count 32 | % {[char]$_})
+    ```
+    </Tip>
+  </Step>
+
+  <Step title="Provision services">
+    Railway will automatically provision all services:
+    
+    - **orchestrator** - Terraform orchestration service
+    - **statesman** - Remote backend API
+    - **token-service** - Token management
+    - **drift** - Drift detection
+    - **sidecar** - Sandbox execution environment
+    - **ui** - Web interface
+    - **postgres** - PostgreSQL database (managed by Railway)
+    - **minio** - Object storage (or configure external S3)
+    
+    This process takes 5-10 minutes.
+  </Step>
+
+  <Step title="Configure public domain">
+    After services are provisioned, configure a public domain for your deployment:
+    
+    **Option 1: Railway-generated domain**
+    1. Open the UI service in Railway dashboard
+    2. Go to "Settings" → "Networking"
+    3. Click "Generate Domain"
+    4. Railway will provide a domain like `opentaco-production.up.railway.app`
+    
+    **Option 2: Custom domain**
+    1. In UI service settings, go to "Networking"
+    2. Click "Add Custom Domain"
+    3. Enter your domain (e.g., `app.yourdomain.com`)
+    4. Add CNAME record to your DNS:
+       ```
+       CNAME  app  your-project.up.railway.app
+       ```
+    5. Wait for DNS propagation and SSL certificate issuance
+  </Step>
+
+  <Step title="Update public URL variables">
+    After you have your public domain, update these environment variables in Railway:
+    
+    **UI Service:**
+    - `PUBLIC_URL` = `https://app.yourdomain.com`
+    - `ALLOWED_HOSTS` = `app.yourdomain.com,localhost`
+    - `WORKOS_REDIRECT_URI` = `https://app.yourdomain.com/api/auth/callback`
+    - `ORCHESTRATOR_GITHUB_APP_URL` = `https://app.yourdomain.com/github/setup`
+    
+    **Orchestrator Service:**
+    - `PUBLIC_BASE_URL` = `https://app.yourdomain.com`
+    
+    **Statesman Service:**
+    - `OPENTACO_PUBLIC_BASE_URL` = `https://app.yourdomain.com`
+    
+    **Drift Service:**
+    - `PUBLIC_BASE_URL` = `https://app.yourdomain.com`
+    - `DIGGER_DRIFT_REPORTER_HOSTNAME` = `https://app.yourdomain.com`
+  </Step>
+
+  <Step title="Redeploy services">
+    After updating environment variables, redeploy affected services:
+    
+    1. Go to each service's "Deployments" tab
+    2. Click "Redeploy" on the latest deployment
+    
+    Or redeploy all services using Railway CLI:
+    ```bash
+    railway up --service orchestrator
+    railway up --service statesman
+    railway up --service drift
+    railway up --service ui
+    ```
+  </Step>
+
+  <Step title="Complete GitHub App setup">
+    Configure your GitHub App to point to your Railway deployment:
+    
+    1. Go to your GitHub App settings: `https://github.com/settings/apps/<your-app-name>`
+    2. Update the following URLs:
+       - **Homepage URL:** `https://app.yourdomain.com`
+       - **Callback URL:** `https://app.yourdomain.com/github/callback`
+       - **Webhook URL:** `https://app.yourdomain.com/orchestrator/webhook`
+       - **Setup URL:** `https://app.yourdomain.com/github/setup`
+    3. Set Webhook Secret to match `GITHUB_WEBHOOK_SECRET`
+    4. Save changes
+  </Step>
+
+  <Step title="Verify deployment">
+    Test your deployment:
+    
+    1. Visit `https://app.yourdomain.com` - You should see the OpenTaco UI
+    2. Sign in with WorkOS authentication
+    3. Check service health:
+       - Orchestrator: `https://app.yourdomain.com/orchestrator/health`
+       - Statesman: Check from UI or logs
+    4. Install the GitHub App to a test repository
+    5. Create a pull request to verify PR automation works
+  </Step>
+</Steps>
+
+## Services Configuration
+
+Railway automatically configures the following services:
+
+### Database (PostgreSQL)
+
+**Automatically provisioned:**
+- Managed PostgreSQL instance
+- Automatic backups
+- Connection pooling
+- SSL/TLS enabled
+
+**Three databases created:**
+- `orchestrator` - Orchestrator and drift data
+- `statesman` - Remote backend state
+- `token_service` - API tokens
+
+**Connection details:**
+Railway provides these via environment variables:
+- `DATABASE_URL` - Full connection string
+- `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` - Individual components
+
+### Object Storage
+
+**Option 1: Railway-managed MinIO (default)**
+- Ephemeral storage (data lost on restarts)
+- Good for testing and development
+- No additional configuration needed
+
+**Option 2: External S3 (recommended for production)**
+
+Add environment variables to Statesman service:
+```bash
+OPENTACO_STORAGE=s3
+OPENTACO_S3_BUCKET=your-s3-bucket-name
+OPENTACO_S3_REGION=us-east-1
+OPENTACO_S3_PREFIX=terraform/
+AWS_ACCESS_KEY_ID=your-access-key
+AWS_SECRET_ACCESS_KEY=your-secret-key
+```
+
+### Networking
+
+Railway provides:
+- **Internal networking** - Services communicate using private DNS (e.g., `orchestrator.railway.internal:3000`)
+- **Automatic SSL/TLS** - Free certificates for all custom domains
+- **DDoS protection** - Built-in protection
+- **Load balancing** - Automatic load balancing for scaled services
+
+### Service URLs
+
+**Internal communication:**
+```bash
+orchestratorUrl: http://orchestrator.railway.internal:3000
+statesmanUrl: http://statesman.railway.internal:8080
+tokenServiceUrl: http://token-service.railway.internal:8081
+driftUrl: http://drift.railway.internal:3000
+sidecarUrl: http://sidecar.railway.internal:9100
+```
+
+**Public access:**
+- UI only: `https://app.yourdomain.com`
+- All backend services are internal only (not exposed publicly)
+
+## Environment Variables Reference
+
+### Required Variables
+
+These must be set before or immediately after deployment:
+
+**GitHub App (Orchestrator & Drift):**
+```bash
+GITHUB_ORG=your-org-name
+GITHUB_APP_ID=123456
+GITHUB_APP_CLIENT_ID=Iv1.abc123def456
+GITHUB_APP_CLIENT_SECRET=abc123...
+GITHUB_APP_PRIVATE_KEY_BASE64=LS0tLS1CRUdJTi...
+GITHUB_WEBHOOK_SECRET=your-webhook-secret
+```
+
+**WorkOS (UI):**
+```bash
+WORKOS_CLIENT_ID=client_abc123
+WORKOS_API_KEY=sk_live_abc123...
+WORKOS_COOKIE_PASSWORD=random-32-char-string
+WORKOS_WEBHOOK_SECRET=your-workos-webhook-secret
+WORKOS_REDIRECT_URI=https://app.yourdomain.com/api/auth/callback
+```
+
+**E2B (Sidecar):**
+```bash
+E2B_API_KEY=e2b_abc123...
+E2B_BAREBONES_TEMPLATE_ID=template_abc123
+```
+
+### Optional Variables
+
+**Orchestrator:**
+```bash
+DIGGER_LOAD_PROJECTS_ON_PUSH=true
+DIGGER_MAX_PROJECTS_PER_CHANGE=100
+BACKGROUND_JOBS_CLIENT_TYPE=local-exec
+HTTP_BASIC_AUTH=false
+```
+
+**Statesman:**
+```bash
+OPENTACO_AUTH_DISABLE=true
+OPENTACO_ALLOW_X_FORWARDED_FOR=true
+```
+
+**Drift:**
+```bash
+DIGGER_ENABLE_API_ENDPOINTS=true
+DIGGER_ENABLE_INTERNAL_ENDPOINTS=true
+```
+
+## Scaling on Railway
+
+### Vertical Scaling
+
+Increase resources for individual services:
+
+1. Open service in Railway dashboard
+2. Go to "Settings" → "Resources"
+3. Adjust:
+   - **vCPU** - Allocated CPU cores
+   - **RAM** - Memory allocation
+   - **Disk** - Storage allocation (for databases)
+
+**Recommended resources:**
+
+| Service | vCPU | RAM |
+|---------|------|-----|
+| Orchestrator | 1-2 | 1-2 GB |
+| Statesman | 0.5-1 | 512 MB - 1 GB |
+| Token Service | 0.5 | 512 MB |
+| Drift | 0.5-1 | 512 MB - 1 GB |
+| Sidecar | 1 | 1 GB |
+| UI | 0.5-1 | 512 MB - 1 GB |
+| PostgreSQL | 1-2 | 2-4 GB |
+
+### Horizontal Scaling
+
+Railway supports horizontal scaling for stateless services:
+
+1. Open service settings
+2. Go to "Replicas"
+3. Set number of instances (Pro plan required)
+
+**Stateless services (can scale horizontally):**
+- Orchestrator
+- Statesman
+- UI
+
+**Stateful services (cannot scale horizontally):**
+- PostgreSQL (use read replicas instead)
+- MinIO (use external S3 instead)
+
+## Monitoring and Logs
+
+### View Logs
+
+**Railway Dashboard:**
+1. Open service
+2. Click "Logs" tab
+3. Filter by log level or search
+
+**Railway CLI:**
+```bash
+# Install Railway CLI
+npm i -g @railway/cli
+
+# Login
+railway login
+
+# View logs
+railway logs --service orchestrator
+railway logs --service statesman --follow
+```
+
+### Metrics
+
+Railway provides built-in metrics:
+- CPU usage
+- Memory usage
+- Network traffic
+- Request count and response times
+
+Access via "Metrics" tab in service dashboard.
+
+### Alerts
+
+Set up alerts in Railway settings:
+1. Go to project settings
+2. Click "Alerts"
+3. Configure notifications for:
+   - Service crashes
+   - High resource usage
+   - Deployment failures
+
+## Backup and Recovery
+
+### Database Backups
+
+Railway automatically backs up PostgreSQL databases:
+- **Frequency:** Daily
+- **Retention:** 7 days (Hobby), 30 days (Pro)
+- **Location:** Railway-managed storage
+
+**Manual backup:**
+```bash
+# Connect to database
+railway connect postgres
+
+# Export database
+pg_dump -h <host> -U <user> -d orchestrator > backup-orchestrator.sql
+```
+
+**Restore from backup:**
+```bash
+# Connect to database
+railway connect postgres
+
+# Import backup
+psql -h <host> -U <user> -d orchestrator < backup-orchestrator.sql
+```
+
+### State File Backups
+
+If using external S3:
+- Enable S3 versioning on your bucket
+- Configure lifecycle policies for old versions
+- Use S3 Cross-Region Replication for disaster recovery
+
+If using Railway MinIO:
+- Data is ephemeral - migrate to external S3 for production
+- Export critical state files manually
+
+## Cost Optimization
+
+### Pricing Overview
+
+Railway pricing (as of 2025):
+- **Hobby Plan:** $5/month + usage
+- **Pro Plan:** $20/month + usage
+- **Usage:** $0.000231/GB-hour RAM, $0.000463/vCPU-hour
+
+### Estimated Monthly Costs
+
+**Development/Staging (~$10-25/month):**
+- All services running 24/7
+- Minimal traffic
+- Small database
+
+**Production (~$50-150/month):**
+- Scaled services
+- Moderate traffic
+- Medium database with backups
+- Custom domain
+
+### Cost Reduction Tips
+
+1. **Sleep unused services:**
+   - Configure services to sleep after inactivity (Hobby plan)
+   - Use separate projects for dev/staging/production
+
+2. **Optimize resources:**
+   - Start with smaller resource allocations
+   - Scale up based on actual usage
+   - Use metrics to identify over-provisioned services
+
+3. **Use external services:**
+   - AWS RDS for database (may be cheaper at scale)
+   - S3 for object storage (instead of MinIO)
+
+## Troubleshooting
+
+### Service Won't Start
+
+**Check logs:**
+```bash
+railway logs --service orchestrator
+```
+
+**Common issues:**
+- Missing environment variables
+- Invalid database connection
+- Port conflicts
+
+**Solution:**
+1. Verify all required environment variables are set
+2. Check service dependencies are running
+3. Redeploy service
+
+### Database Connection Errors
+
+**Error:** `connection refused` or `authentication failed`
+
+**Solution:**
+1. Verify `DATABASE_URL` is set correctly
+2. Check PostgreSQL service is running
+3. Restart dependent services
+
+### GitHub Webhook Not Working
+
+**Error:** GitHub shows webhook delivery failures
+
+**Solution:**
+1. Verify `GITHUB_WEBHOOK_SECRET` matches GitHub App settings
+2. Check Orchestrator service is running and accessible
+3. Update GitHub App webhook URL to `https://app.yourdomain.com/orchestrator/webhook`
+4. Test webhook delivery in GitHub App settings
+
+### WorkOS Authentication Failing
+
+**Error:** Redirect loop or authentication errors
+
+**Solution:**
+1. Verify `WORKOS_REDIRECT_URI` matches your public domain
+2. Check WorkOS dashboard for correct callback URL
+3. Ensure `WORKOS_COOKIE_PASSWORD` is at least 32 characters
+4. Clear browser cookies and try again
+
+## Migration from Railway
+
+If you need to migrate away from Railway:
+
+<Steps>
+  <Step title="Export database">
+    ```bash
+    railway connect postgres
+    pg_dump -h <host> -U <user> --all-databases > railway-backup.sql
+    ```
+  </Step>
+
+  <Step title="Export state files">
+    If using Railway MinIO, download all state files from S3 bucket.
+  </Step>
+
+  <Step title="Set up new environment">
+    Deploy OpenTaco using [Docker Compose](/self-hosting/docker-compose) or [Kubernetes](/self-hosting/kubernetes).
+  </Step>
+
+  <Step title="Import database">
+    ```bash
+    psql -h <new-host> -U <user> < railway-backup.sql
+    ```
+  </Step>
+
+  <Step title="Update DNS and webhooks">
+    - Point your domain to new deployment
+    - Update GitHub App webhook URL
+    - Update WorkOS callback URL
+  </Step>
+</Steps>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Configuration Reference" icon="gear" href="/self-hosting/configuration">
+    Complete environment variable reference
+  </Card>
+  <Card title="GitHub App Setup" icon="github" href="/integrations/github">
+    Configure GitHub App integration
+  </Card>
+</CardGroup>

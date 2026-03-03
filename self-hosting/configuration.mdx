@@ -1,0 +1,438 @@
+---
+title: Configuration Reference
+description: Complete reference for all OpenTaco backend environment variables and configuration options
+---
+
+This page provides a comprehensive reference for all environment variables used across OpenTaco services. Use this guide when configuring your self-hosted deployment.
+
+## Orchestrator Service
+
+The orchestrator service manages Terraform workflows, PR automation, and GitHub App integration.
+
+### Database
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `DATABASE_URL` | Yes | - | PostgreSQL connection string: `postgres://user:password@host:port/database?sslmode=disable` |
+| `ALLOW_DIRTY` | No | `false` | Allow connecting to database with existing schema |
+
+### GitHub App Integration
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `GITHUB_ORG` | Yes | - | GitHub organization name (without `@`) |
+| `GITHUB_APP_ID` | Yes | - | GitHub App ID from app settings |
+| `GITHUB_APP_CLIENT_ID` | Yes | - | GitHub App OAuth client ID |
+| `GITHUB_APP_CLIENT_SECRET` | Yes | - | GitHub App OAuth client secret |
+| `GITHUB_APP_PRIVATE_KEY_BASE64` | Yes | - | Base64-encoded GitHub App private key (PEM format) |
+| `GITHUB_WEBHOOK_SECRET` | Yes | - | Webhook secret for GitHub App webhooks |
+
+<Tip>
+Generate base64-encoded private key:
+```bash
+cat github-app-private-key.pem | base64 -w 0
+```
+</Tip>
+
+### API Configuration
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `PUBLIC_BASE_URL` | Yes | - | Public URL where OpenTaco is accessible (e.g., `https://app.yourdomain.com`) |
+| `INTERNAL_BASE_URL` | Yes | - | Internal service URL (e.g., `http://orchestrator:3000`) |
+| `HOSTNAME` | No | - | Legacy fallback for `PUBLIC_BASE_URL` |
+| `DIGGER_ENABLE_API_ENDPOINTS` | No | `false` | Enable public API endpoints |
+| `DIGGER_ENABLE_INTERNAL_ENDPOINTS` | No | `false` | Enable internal API endpoints |
+| `DIGGER_INTERNAL_SECRET` | Yes | - | Secret for internal API authentication (50+ characters) |
+| `DIGGER_PUBLIC_PATH_PREFIX` | No | `/orchestrator` | URL path prefix for public endpoints |
+
+### Project Management
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `DIGGER_LOAD_PROJECTS_ON_PUSH` | No | `false` | Automatically load projects from `digger.yml` on push events |
+| `DIGGER_MAX_PROJECTS_PER_CHANGE` | No | `100` | Maximum number of projects to process per change |
+| `PROJECTS_REFRESH_BIN` | No | - | Path to projects refresh binary (e.g., `/app/projects_refesh_main`) |
+
+### Background Jobs
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `BACKGROUND_JOBS_CLIENT_TYPE` | No | - | Background job client type (e.g., `local-exec` for simple deployments) |
+
+### Authentication
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `HTTP_BASIC_AUTH` | No | `false` | Enable HTTP Basic Auth for admin endpoints |
+| `HTTP_BASIC_AUTH_USERNAME` | No | `admin` | HTTP Basic Auth username |
+| `HTTP_BASIC_AUTH_PASSWORD` | No | - | HTTP Basic Auth password |
+| `JWT_AUTH` | No | `true` | Enable JWT authentication |
+
+### Encryption and Secrets
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `DIGGER_ENCRYPTION_SECRET` | No | - | Secret for encrypting sensitive data (32 characters) |
+| `DIGGER_LICENSE_KEY` | No | - | Enterprise license key (if applicable) |
+
+### Generation API (Optional)
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `DIGGER_GENERATION_API_TOKEN` | No | - | API token for generation service |
+| `DIGGER_GENERATION_ENDPOINT` | No | - | Endpoint URL for generation service |
+
+### Monitoring
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `SEGMENT_API_KEY` | No | - | Segment analytics API key |
+| `SENTRY_DSN` | No | - | Sentry error tracking DSN |
+| `DIGGER_LOG_LEVEL` | No | `INFO` | Log level (`DEBUG`, `INFO`, `WARN`, `ERROR`) |
+
+### Go Runtime
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `GODEBUG` | No | `off` | Go runtime debug flags |
+| `GOFIPS140` | No | `off` | Enable FIPS 140-2 mode |
+
+## Statesman Service
+
+The statesman service provides the Terraform remote backend API (TFE-compatible).
+
+### Server Configuration
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `OPENTACO_PORT` | No | `8080` | HTTP server port |
+| `OPENTACO_PUBLIC_BASE_URL` | Yes | - | Public URL for signed URLs and JWT issuer |
+| `OPENTACO_ALLOW_X_FORWARDED_FOR` | No | `false` | Trust X-Forwarded-For headers for public URL generation |
+
+### Storage Configuration
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `OPENTACO_STORAGE` | Yes | `memory` | Storage backend type (`memory` or `s3`) |
+
+**S3 Storage (when `OPENTACO_STORAGE=s3`):**
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `OPENTACO_S3_BUCKET` | Yes | - | S3 bucket name |
+| `OPENTACO_S3_REGION` | Yes | `us-east-1` | S3 region |
+| `OPENTACO_S3_PREFIX` | No | - | S3 key prefix (e.g., `terraform/`) |
+| `AWS_ACCESS_KEY_ID` | Yes | - | AWS access key ID or S3-compatible credentials |
+| `AWS_SECRET_ACCESS_KEY` | Yes | - | AWS secret access key |
+| `AWS_REGION` | No | `auto` | AWS region (for S3-compatible storage like Tigris) |
+| `AWS_ENDPOINT` | No | - | Custom S3 endpoint (e.g., `http://minio:9000`) |
+
+<Warning>
+Use `OPENTACO_STORAGE=s3` with real S3 or S3-compatible storage for production. Memory storage loses all state on restart.
+</Warning>
+
+### Database Configuration
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `OPENTACO_QUERY_BACKEND` | Yes | `postgres` | Query backend type (`postgres`, `mssql`, `sqlite`) |
+| `OPENTACO_POSTGRES_HOST` | Yes | `localhost` | PostgreSQL host (use `localhost` for Cloud SQL proxy) |
+| `OPENTACO_POSTGRES_PORT` | Yes | `5432` | PostgreSQL port |
+| `OPENTACO_POSTGRES_USER` | Yes | `postgres` | PostgreSQL username |
+| `OPENTACO_POSTGRES_PASSWORD` | Yes | - | PostgreSQL password |
+| `OPENTACO_POSTGRES_DBNAME` | Yes | `statesman` | PostgreSQL database name |
+| `OPENTACO_POSTGRES_DATABASE` | No | - | Alias for `OPENTACO_POSTGRES_DBNAME` (back-compat) |
+| `OPENTACO_POSTGRES_SSLMODE` | No | `disable` | SSL mode (`disable`, `require`, `verify-ca`, `verify-full`) |
+
+### Authentication
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `OPENTACO_AUTH_DISABLE` | No | `false` | Disable OAuth authentication (use for internal deployments only) |
+| `OPENTACO_AUTH_ISSUER` | No | - | OAuth issuer URL (e.g., `https://your-tenant.auth0.com/`) |
+| `OPENTACO_AUTH_CLIENT_ID` | No | - | OAuth client ID |
+| `OPENTACO_AUTH_CLIENT_SECRET` | No | - | OAuth client secret |
+| `OPENTACO_AUTH_AUTH_URL` | No | - | OAuth authorization URL |
+| `OPENTACO_AUTH_TOKEN_URL` | No | - | OAuth token URL |
+
+### JWT Token Configuration
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `OPENTACO_TOKENS_KID` | No | `k1` | Key ID for JWT signing |
+| `OPENTACO_TOKENS_ACCESS_TTL` | No | `1h` | Access token lifetime |
+| `OPENTACO_TOKENS_REFRESH_TTL` | No | `720h` | Refresh token lifetime (30 days) |
+| `OPENTACO_TOKENS_PRIVATE_KEY_PEM_PATH` | No | - | Path to RSA private key for JWT signing (generates ephemeral key if not set) |
+
+### URL Signing
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `OPENTACO_SECRET_KEY` | Yes | - | Secret key for signing upload/download URLs (32+ characters) |
+| `OPENTACO_OAUTH_STATE_KEY` | Yes | - | Secret for encrypting OAuth state parameters (32+ characters) |
+
+<Warning>
+`OPENTACO_SECRET_KEY` and `OPENTACO_OAUTH_STATE_KEY` must be random, secure strings. Generate with:
+```bash
+openssl rand -base64 32
+```
+</Warning>
+
+### Internal Endpoints
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `OPENTACO_ENABLE_INTERNAL_ENDPOINTS` | No | - | If set, enables internal endpoints with this secret (64+ characters) |
+
+### Sandbox Integration
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `OPENTACO_SANDBOX_PROVIDER` | No | `e2b` | Sandbox provider (`e2b`) |
+| `OPENTACO_E2B_SIDECAR_URL` | No | `http://sidecar:9100` | URL to E2B sidecar service |
+
+## Token Service
+
+The token service manages API tokens and authentication.
+
+### Database Configuration
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `OPENTACO_TOKEN_QUERY_BACKEND` | Yes | `postgres` | Query backend type (`postgres`, `mssql`, `sqlite`) |
+| `OPENTACO_TOKEN_POSTGRES_HOST` | Yes | `127.0.0.1` | PostgreSQL host |
+| `OPENTACO_TOKEN_POSTGRES_PORT` | Yes | `5432` | PostgreSQL port |
+| `OPENTACO_TOKEN_POSTGRES_USER` | Yes | `postgres` | PostgreSQL username |
+| `OPENTACO_TOKEN_POSTGRES_PASSWORD` | Yes | - | PostgreSQL password |
+| `OPENTACO_TOKEN_POSTGRES_DBNAME` | Yes | `token_service` | PostgreSQL database name |
+| `OPENTACO_TOKEN_POSTGRES_SSLMODE` | No | `disable` | SSL mode |
+
+## Drift Service
+
+The drift service detects infrastructure drift and sends notifications.
+
+### Database
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `DATABASE_URL` | Yes | - | PostgreSQL connection string (shares orchestrator database) |
+
+### GitHub App Integration
+
+Same as Orchestrator service (see above).
+
+### API Configuration
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `PUBLIC_BASE_URL` | Yes | - | Public URL for drift reports |
+| `INTERNAL_BASE_URL` | Yes | - | Internal service URL (e.g., `http://drift:3000`) |
+| `DIGGER_HOSTNAME` | Yes | - | Internal drift service URL for scheduling (e.g., `http://drift:3000`) |
+| `DIGGER_DRIFT_REPORTER_HOSTNAME` | Yes | - | Public URL where UI can receive drift reports |
+| `DIGGER_ENABLE_API_ENDPOINTS` | No | `true` | Enable public API endpoints |
+| `DIGGER_ENABLE_INTERNAL_ENDPOINTS` | No | `true` | Enable internal API endpoints |
+| `DIGGER_INTERNAL_SECRET` | Yes | - | Secret for internal API authentication (50+ characters) |
+| `DIGGER_WEBHOOK_SECRET` | Yes | - | Secret for drift internal endpoints (32+ characters) |
+| `DIGGER_PUBLIC_PATH_PREFIX` | No | `/orchestrator` | URL path prefix |
+
+### Authentication
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `HTTP_BASIC_AUTH` | No | `false` | Enable HTTP Basic Auth |
+| `HTTP_BASIC_AUTH_USERNAME` | No | `admin` | HTTP Basic Auth username |
+| `HTTP_BASIC_AUTH_PASSWORD` | No | - | HTTP Basic Auth password |
+
+## Sidecar Service
+
+The sidecar service provides sandbox execution for Terraform runs.
+
+### E2B Configuration
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `NODE_ENV` | No | `production` | Node.js environment |
+| `PORT` | No | `9100` | HTTP server port |
+| `SANDBOX_RUNNER` | Yes | `e2b` | Sandbox runner type |
+| `E2B_API_KEY` | Yes | - | E2B API key from https://e2b.dev |
+| `E2B_BAREBONES_TEMPLATE_ID` | Yes | - | E2B template ID for sandbox environment |
+
+<Info>
+Get E2B credentials from [https://e2b.dev](https://e2b.dev). You'll need to create a template for Terraform execution.
+</Info>
+
+## UI Service
+
+The UI service provides the web interface for OpenTaco.
+
+### Server Configuration
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `PUBLIC_URL` | Yes | - | Public URL where UI is accessible (e.g., `https://app.yourdomain.com`) |
+| `ALLOWED_HOSTS` | No | `localhost,127.0.0.1` | Comma-separated list of allowed hostnames |
+
+### Backend Service URLs
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `ORCHESTRATOR_BACKEND_URL` | Yes | - | Orchestrator service URL (e.g., `http://orchestrator:3000`) |
+| `STATESMAN_BACKEND_URL` | Yes | - | Statesman service URL (e.g., `http://statesman:8080`) |
+| `TOKENS_SERVICE_BACKEND_URL` | Yes | - | Token service URL (e.g., `http://token-service:8081`) |
+| `DRIFT_REPORTING_BACKEND_URL` | No | - | Drift service URL (e.g., `http://drift:3000`) |
+
+### Backend Secrets
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `ORCHESTRATOR_BACKEND_SECRET` | Yes | - | Secret for orchestrator API calls (matches `DIGGER_INTERNAL_SECRET`) |
+| `STATESMAN_BACKEND_WEBHOOK_SECRET` | Yes | - | Secret for statesman webhooks |
+| `DRIFT_REPORTING_BACKEND_WEBHOOK_SECRET` | No | - | Secret for drift webhooks |
+
+### WorkOS Authentication
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `WORKOS_CLIENT_ID` | Yes | - | WorkOS OAuth client ID |
+| `WORKOS_API_KEY` | Yes | - | WorkOS API key |
+| `WORKOS_COOKIE_PASSWORD` | Yes | - | Secret for encrypting session cookies (32+ characters) |
+| `WORKOS_WEBHOOK_SECRET` | No | - | WorkOS webhook secret |
+| `WORKOS_REDIRECT_URI` | Yes | - | OAuth callback URL (e.g., `https://app.yourdomain.com/api/auth/callback`) |
+
+<Info>
+Get WorkOS credentials from [https://workos.com](https://workos.com). Configure your WorkOS application with the redirect URI.
+</Info>
+
+### GitHub App Integration
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `ORCHESTRATOR_GITHUB_APP_URL` | No | - | GitHub App setup URL (e.g., `https://app.yourdomain.com/github/setup`) |
+
+## Secret Generation
+
+Use these commands to generate secure random secrets:
+
+### On Linux/macOS
+
+```bash
+# 32-character base64 secret
+openssl rand -base64 32
+
+# 50-character base64 secret
+openssl rand -base64 50
+
+# 64-character base64 secret
+openssl rand -base64 64
+
+# Hex string (alternative)
+openssl rand -hex 32
+```
+
+### On Windows (PowerShell)
+
+```powershell
+# 32-character random string
+-join ((65..90) + (97..122) + (48..57) | Get-Random -Count 32 | % {[char]$_})
+
+# 50-character random string
+-join ((65..90) + (97..122) + (48..57) | Get-Random -Count 50 | % {[char]$_})
+
+# Base64 string
+[Convert]::ToBase64String((1..32 | ForEach-Object { Get-Random -Maximum 256 }))
+```
+
+### Using Node.js
+
+```javascript
+// 32 bytes base64
+console.log(require('crypto').randomBytes(32).toString('base64'));
+
+// 50 bytes base64
+console.log(require('crypto').randomBytes(50).toString('base64'));
+```
+
+## Environment File Templates
+
+### Docker Compose
+
+Environment files are located in `self-hosting/docker-compose/`:
+
+- `orchestrator.env.example` → `orchestrator.env`
+- `drift.env.example` → `drift.env`
+- `sidecar.env.example` → `sidecar.env`
+- `ui.env.example` → `ui.env`
+
+### Kubernetes
+
+Secret examples are located in `self-hosting/kubernetes/helm-charts/secrets-example/`:
+
+- `digger-backend.env`
+- `drift.env`
+- `sidecar.env`
+- `statesman.env`
+- `ui.env`
+
+Create Kubernetes secrets from these files:
+
+```bash
+kubectl create secret generic taco-orchestrator-secrets \
+  --from-env-file=digger-backend.env \
+  -n opentaco
+
+kubectl create secret generic statesman-secrets \
+  --from-env-file=statesman.env \
+  -n opentaco
+```
+
+## Validation Checklist
+
+Before deploying, ensure all required variables are set:
+
+**Orchestrator:**
+- [ ] `DATABASE_URL` configured
+- [ ] All `GITHUB_APP_*` variables set
+- [ ] `PUBLIC_BASE_URL` and `INTERNAL_BASE_URL` set
+- [ ] `DIGGER_INTERNAL_SECRET` generated (50+ chars)
+- [ ] `GITHUB_ORG` matches your organization
+
+**Statesman:**
+- [ ] `OPENTACO_POSTGRES_*` variables configured
+- [ ] `OPENTACO_STORAGE` set (`s3` for production)
+- [ ] `OPENTACO_S3_*` and `AWS_*` configured (if using S3)
+- [ ] `OPENTACO_SECRET_KEY` generated (32+ chars)
+- [ ] `OPENTACO_OAUTH_STATE_KEY` generated (32+ chars)
+- [ ] `OPENTACO_PUBLIC_BASE_URL` set
+
+**Token Service:**
+- [ ] `OPENTACO_TOKEN_POSTGRES_*` variables configured
+
+**Drift:**
+- [ ] `DATABASE_URL` configured
+- [ ] All `GITHUB_APP_*` variables set
+- [ ] `DIGGER_HOSTNAME` and `DIGGER_DRIFT_REPORTER_HOSTNAME` set
+- [ ] `DIGGER_WEBHOOK_SECRET` generated
+
+**Sidecar:**
+- [ ] `E2B_API_KEY` and `E2B_BAREBONES_TEMPLATE_ID` set
+
+**UI:**
+- [ ] All backend URLs configured
+- [ ] All `WORKOS_*` variables set
+- [ ] `WORKOS_COOKIE_PASSWORD` generated (32+ chars)
+- [ ] Backend secrets match corresponding services
+
+## Next Steps
+
+<CardGroup cols={3}>
+  <Card title="Docker Compose" icon="docker" href="/self-hosting/docker-compose">
+    Deploy with Docker Compose
+  </Card>
+  <Card title="Kubernetes" icon="dharmachakra" href="/self-hosting/kubernetes">
+    Deploy with Kubernetes
+  </Card>
+  <Card title="Railway" icon="train" href="/self-hosting/railway">
+    Deploy on Railway
+  </Card>
+</CardGroup>

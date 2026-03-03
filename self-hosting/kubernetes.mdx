@@ -1,0 +1,750 @@
+---
+title: Kubernetes Deployment
+description: Deploy OpenTaco on Kubernetes using Helm charts for production-ready, scalable infrastructure
+---
+
+Deploy OpenTaco on Kubernetes using official Helm charts. This method provides production-grade reliability, horizontal scaling, and cloud-native features.
+
+## Prerequisites
+
+- Kubernetes cluster 1.24+
+- Helm 3.8+
+- kubectl configured to access your cluster
+- PostgreSQL database (managed or in-cluster)
+- S3-compatible object storage (AWS S3, GCS, MinIO, etc.)
+
+## Available Helm Charts
+
+OpenTaco provides multiple Helm charts for different deployment scenarios:
+
+### Individual Service Charts
+
+- `taco-orchestrator` - Terraform orchestration service
+- `taco-statesman` - Remote backend API
+- `taco-token-service` - Token management
+- `taco-drift` - Drift detection
+- `taco-sidecar` - Sandbox execution
+- `taco-ui` - Web interface
+
+### Umbrella Charts
+
+- `opentaco` - Complete platform deployment (all services)
+- `opentaco-platform-reference` - Demo/reference platform with CNPG, MinIO, Traefik
+- `digger-backend` - Legacy Digger backend chart
+
+## Quick Start with Umbrella Chart
+
+<Steps>
+  <Step title="Add the Helm repository">
+    ```bash
+    helm repo add opentaco oci://ghcr.io/diggerhq/helm-charts
+    helm repo update
+    ```
+  </Step>
+
+  <Step title="Create namespace">
+    ```bash
+    kubectl create namespace opentaco
+    ```
+  </Step>
+
+  <Step title="Create secrets">
+    Create Kubernetes secrets for sensitive credentials:
+    
+    ```bash
+    # Orchestrator secrets
+    kubectl create secret generic taco-orchestrator-secrets \
+      --from-literal=GITHUB_APP_ID=your_app_id \
+      --from-literal=GITHUB_APP_CLIENT_ID=your_client_id \
+      --from-literal=GITHUB_APP_CLIENT_SECRET=your_client_secret \
+      --from-literal=GITHUB_APP_PRIVATE_KEY_BASE64=your_base64_key \
+      --from-literal=GITHUB_WEBHOOK_SECRET=your_webhook_secret \
+      --from-literal=DIGGER_INTERNAL_SECRET=$(openssl rand -base64 50) \
+      --from-literal=PUBLIC_BASE_URL=https://app.yourdomain.com \
+      --from-literal=INTERNAL_BASE_URL=http://opentaco-taco-orchestrator:3000 \
+      -n opentaco
+    
+    # Statesman secrets
+    kubectl create secret generic statesman-secrets \
+      --from-literal=OPENTACO_SECRET_KEY=$(openssl rand -base64 32) \
+      --from-literal=OPENTACO_OAUTH_STATE_KEY=$(openssl rand -base64 32) \
+      --from-literal=OPENTACO_ENABLE_INTERNAL_ENDPOINTS=$(openssl rand -base64 64) \
+      --from-literal=OPENTACO_PUBLIC_BASE_URL=https://app.yourdomain.com \
+      --from-literal=AWS_ACCESS_KEY_ID=your_s3_key \
+      --from-literal=AWS_SECRET_ACCESS_KEY=your_s3_secret \
+      -n opentaco
+    
+    # Token service secrets
+    kubectl create secret generic token-service-secrets \
+      --from-literal=OPENTACO_TOKEN_POSTGRES_PASSWORD=your_db_password \
+      -n opentaco
+    
+    # Drift secrets
+    kubectl create secret generic drift-secrets \
+      --from-literal=GITHUB_APP_ID=your_app_id \
+      --from-literal=GITHUB_APP_CLIENT_ID=your_client_id \
+      --from-literal=GITHUB_APP_CLIENT_SECRET=your_client_secret \
+      --from-literal=GITHUB_APP_PRIVATE_KEY_BASE64=your_base64_key \
+      --from-literal=GITHUB_WEBHOOK_SECRET=your_webhook_secret \
+      --from-literal=DIGGER_INTERNAL_SECRET=$(openssl rand -base64 50) \
+      --from-literal=DIGGER_WEBHOOK_SECRET=$(openssl rand -base64 32) \
+      --from-literal=DIGGER_HOSTNAME=http://opentaco-taco-drift:3004 \
+      --from-literal=DIGGER_DRIFT_REPORTER_HOSTNAME=https://app.yourdomain.com \
+      -n opentaco
+    
+    # UI secrets
+    kubectl create secret generic ui-secrets \
+      --from-literal=WORKOS_CLIENT_ID=your_workos_client_id \
+      --from-literal=WORKOS_API_KEY=your_workos_api_key \
+      --from-literal=WORKOS_COOKIE_PASSWORD=$(openssl rand -base64 32) \
+      --from-literal=WORKOS_WEBHOOK_SECRET=your_workos_webhook_secret \
+      --from-literal=ORCHESTRATOR_BACKEND_SECRET=your_orchestrator_secret \
+      --from-literal=STATESMAN_BACKEND_WEBHOOK_SECRET=your_statesman_secret \
+      --from-literal=DRIFT_REPORTING_BACKEND_WEBHOOK_SECRET=your_drift_secret \
+      -n opentaco
+    
+    # Sidecar secrets
+    kubectl create secret generic sidecar-secrets \
+      --from-literal=E2B_API_KEY=your_e2b_api_key \
+      --from-literal=E2B_BAREBONES_TEMPLATE_ID=your_template_id \
+      -n opentaco
+    ```
+  </Step>
+
+  <Step title="Create values file">
+    Create a `values.yaml` file with your configuration:
+    
+    ```yaml
+    global:
+      imageRegistry: ghcr.io/diggerhq/digger
+      imagePullPolicy: IfNotPresent
+    
+    taco-orchestrator:
+      enabled: true
+      digger:
+        image:
+          repository: digger-backend-ee
+          tag: "latest"
+        replicaCount: 2
+        secret:
+          useExistingSecret: true
+          existingSecretName: "taco-orchestrator-secrets"
+        resources:
+          requests:
+            memory: 512Mi
+            cpu: 500m
+          limits:
+            memory: 2Gi
+            cpu: 2000m
+        ingress:
+          enabled: true
+          className: "nginx"
+          host: "api.yourdomain.com"
+    
+    taco-statesman:
+      enabled: true
+      taco:
+        image:
+          repository: taco-statesman
+          tag: "latest"
+        replicaCount: 2
+        secret:
+          useExistingSecret: true
+          existingSecretName: "statesman-secrets"
+        storage:
+          type: "s3"
+          s3:
+            bucket: "your-s3-bucket"
+            region: "us-east-1"
+        resources:
+          requests:
+            memory: 256Mi
+            cpu: 250m
+          limits:
+            memory: 1Gi
+            cpu: 1000m
+    
+    taco-token-service:
+      enabled: true
+      tokenService:
+        secret:
+          useExistingSecret: true
+          existingSecretName: "token-service-secrets"
+    
+    taco-drift:
+      enabled: true
+      drift:
+        secret:
+          useExistingSecret: true
+          existingSecretName: "drift-secrets"
+        cronjobs:
+          enabled: true
+    
+    taco-ui:
+      enabled: true
+      ui:
+        secret:
+          useExistingSecret: true
+          existingSecretName: "ui-secrets"
+        env:
+          publicUrl: "https://app.yourdomain.com"
+          backends:
+            orchestratorUrl: "http://taco-orchestrator:3000"
+            statesmanUrl: "http://taco-statesman:8080"
+            tokensServiceUrl: "http://taco-token-service:8081"
+        ingress:
+          enabled: true
+          className: "nginx"
+          annotations:
+            cert-manager.io/cluster-issuer: "letsencrypt-prod"
+          hosts:
+            - host: app.yourdomain.com
+              paths:
+                - path: /
+                  pathType: Prefix
+          tls:
+            - secretName: opentaco-ui-tls
+              hosts:
+                - app.yourdomain.com
+    ```
+  </Step>
+
+  <Step title="Install the chart">
+    ```bash
+    helm install opentaco opentaco/opentaco \
+      -f values.yaml \
+      -n opentaco
+    ```
+  </Step>
+
+  <Step title="Verify deployment">
+    ```bash
+    # Check pod status
+    kubectl get pods -n opentaco
+    
+    # Check service endpoints
+    kubectl get svc -n opentaco
+    
+    # Check ingress
+    kubectl get ingress -n opentaco
+    ```
+  </Step>
+</Steps>
+
+## Platform Reference Chart
+
+For quick demos or development, use the platform reference chart that includes all infrastructure:
+
+```bash
+helm install opentaco-platform opentaco/opentaco-platform-reference \
+  -n opentaco \
+  --create-namespace
+```
+
+This chart includes:
+- **Traefik** ingress controller
+- **CloudNativePG** operator and PostgreSQL cluster
+- **MinIO** for S3-compatible object storage
+- Automatic database and bucket initialization
+
+<Warning>
+The platform reference chart is not intended for production. Use managed databases and object storage for production deployments.
+</Warning>
+
+## Service Configuration
+
+### Orchestrator (taco-orchestrator)
+
+**Key configuration options:**
+
+```yaml
+digger:
+  image:
+    repository: digger-backend-ee
+    tag: "latest"
+  
+  replicaCount: 2
+  
+  # Resource limits (IMPORTANT for production)
+  resources:
+    requests:
+      memory: 512Mi
+      cpu: 500m
+    limits:
+      memory: 2Gi
+      cpu: 2000m
+  
+  # Health checks
+  livenessProbe:
+    httpGet:
+      path: /health
+      port: 3000
+    periodSeconds: 20
+  
+  startupProbe:
+    httpGet:
+      path: /health
+      port: 3000
+    failureThreshold: 30
+    periodSeconds: 10
+  
+  # RBAC for Job spawning
+  rbac:
+    create: true
+  
+  serviceAccount:
+    create: true
+    name: "taco-orchestrator"
+  
+  # PostgreSQL
+  postgres:
+    host: "postgresql.default.svc.cluster.local"
+    port: "5432"
+    database: "digger"
+    user: "postgres"
+    sslmode: "disable"
+  
+  # Cloud SQL (for GCP)
+  cloudSql:
+    enabled: true
+    instanceConnectionName: "project:region:instance"
+    credentialsSecret: "cloudsql-credentials"
+```
+
+**Environment variables created:**
+- `DATABASE_URL` - PostgreSQL connection string
+- `DIGGER_ENABLE_API_ENDPOINTS` - Enable public API
+- `DIGGER_ENABLE_INTERNAL_ENDPOINTS` - Enable internal API
+- `DIGGER_INTERNAL_SECRET` - Internal authentication secret
+- `PUBLIC_BASE_URL` - Public application URL
+- `INTERNAL_BASE_URL` - Internal service URL
+- `GITHUB_APP_*` - GitHub App credentials
+
+### Statesman (taco-statesman)
+
+**Key configuration options:**
+
+```yaml
+taco:
+  image:
+    repository: taco-statesman
+    tag: "latest"
+  
+  replicaCount: 2
+  
+  # Storage configuration (CRITICAL)
+  storage:
+    type: "s3"  # "memory" for dev, "s3" for production
+    s3:
+      bucket: "opentaco-states"
+      region: "us-east-1"
+      prefix: "terraform/"
+      endpoint: ""  # Optional, for S3-compatible storage
+  
+  # PostgreSQL
+  postgres:
+    host: "localhost"  # Use localhost for Cloud SQL proxy
+    port: "5432"
+    database: "taco"
+    user: "taco"
+    sslmode: "disable"
+  
+  # Cloud SQL
+  cloudSql:
+    enabled: true
+    instanceConnectionName: "project:region:instance"
+    credentialsSecret: "cloudsql-credentials"
+```
+
+**Environment variables created:**
+- `OPENTACO_PORT` - Service port (8080)
+- `OPENTACO_STORAGE` - Storage backend type
+- `OPENTACO_S3_BUCKET` - S3 bucket name
+- `OPENTACO_POSTGRES_*` - Database connection details
+- `OPENTACO_SECRET_KEY` - URL signing secret
+- `OPENTACO_PUBLIC_BASE_URL` - Public application URL
+- `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` - S3 credentials
+
+### Token Service (taco-token-service)
+
+**Key configuration options:**
+
+```yaml
+tokenService:
+  image:
+    repository: taco-token-service
+    tag: "v0.1.0"
+  
+  replicaCount: 1
+  
+  database:
+    backend: postgres
+    postgres:
+      host: "127.0.0.1"  # Cloud SQL proxy
+      port: 5432
+      user: "token_svc"
+      dbname: "token_service"
+      sslmode: "disable"
+  
+  service:
+    type: ClusterIP
+    port: 8081
+```
+
+### Drift (taco-drift)
+
+**Key configuration options:**
+
+```yaml
+drift:
+  image:
+    repository: drift
+    tag: "latest"
+  
+  replicaCount: 1
+  
+  # CronJobs for periodic drift checks
+  cronjobs:
+    enabled: true
+    processDrift:
+      schedule: "*/15 * * * *"  # Every 15 minutes
+    processNotifications:
+      schedule: "*/5 * * * *"   # Every 5 minutes
+```
+
+**Environment variables created:**
+- `DIGGER_HOSTNAME` - Internal drift service URL
+- `DIGGER_DRIFT_REPORTER_HOSTNAME` - Public URL for drift reports
+- `DIGGER_WEBHOOK_SECRET` - Webhook authentication
+- `DATABASE_URL` - Shares orchestrator database
+
+### UI (taco-ui)
+
+**Key configuration options:**
+
+```yaml
+ui:
+  image:
+    repository: taco-ui
+    tag: "v0.1.0"
+  
+  replicaCount: 2
+  
+  env:
+    publicUrl: "https://app.yourdomain.com"
+    allowedHosts: "app.yourdomain.com,localhost"
+    
+    backends:
+      orchestratorUrl: "http://taco-orchestrator:3000"
+      driftReportingUrl: "http://taco-drift:3004"
+      statesmanUrl: "http://taco-statesman:8080"
+      tokensServiceUrl: "http://taco-token-service:8081"
+  
+  ingress:
+    enabled: true
+    className: "nginx"
+    annotations:
+      cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    hosts:
+      - host: app.yourdomain.com
+        paths:
+          - path: /
+            pathType: Prefix
+    tls:
+      - secretName: opentaco-ui-tls
+        hosts:
+          - app.yourdomain.com
+```
+
+## Database Configuration
+
+### Using Cloud SQL (GCP)
+
+Enable Cloud SQL proxy sidecar for secure connections:
+
+```yaml
+taco-orchestrator:
+  digger:
+    postgres:
+      host: "127.0.0.1"  # Cloud SQL proxy provides local access
+      port: "5432"
+      database: "orchestrator"
+      user: "orchestrator"
+      sslmode: "disable"  # Proxy handles SSL
+    
+    cloudSql:
+      enabled: true
+      instanceConnectionName: "project-id:region:instance-name"
+      credentialsSecret: "cloudsql-credentials"
+      serviceAccount: "cloudsql-sa"
+```
+
+Create the credentials secret:
+
+```bash
+kubectl create secret generic cloudsql-credentials \
+  --from-file=key.json=path/to/service-account-key.json \
+  -n opentaco
+```
+
+### Using External PostgreSQL
+
+For RDS, Azure Database, or other managed PostgreSQL:
+
+```yaml
+taco-orchestrator:
+  digger:
+    postgres:
+      existingSecretName: "postgres-credentials"
+      existingSecretKey: "password"
+      host: "postgres.example.com"
+      port: "5432"
+      database: "orchestrator"
+      user: "orchestrator"
+      sslmode: "require"
+    
+    cloudSql:
+      enabled: false
+```
+
+### Using CNPG (CloudNativePG)
+
+The platform reference chart includes CNPG:
+
+```yaml
+postgresql:
+  enabled: true
+  credentials:
+    create: true
+    orchestrator:
+      secretName: postgresql-orchestrator-app
+      username: orchestrator
+      password: secure-password
+      database: orchestrator
+  sharedCluster:
+    enabled: true
+    name: postgresql-shared
+    instances: 3
+    storage:
+      size: 20Gi
+```
+
+## Object Storage Configuration
+
+### Using AWS S3
+
+```yaml
+taco-statesman:
+  taco:
+    storage:
+      type: "s3"
+      s3:
+        bucket: "opentaco-terraform-states"
+        region: "us-east-1"
+        prefix: "states/"
+        accessKeyId: "AKIAIOSFODNN7EXAMPLE"
+        secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+```
+
+### Using MinIO
+
+The platform reference chart includes MinIO:
+
+```yaml
+minio:
+  enabled: true
+  auth:
+    rootUser: minioadmin
+    rootPassword: change-me-minio-password
+  service:
+    type: ClusterIP
+    apiPort: 9000
+    consolePort: 9001
+  persistence:
+    enabled: true
+    size: 50Gi
+  buckets:
+    - opentaco
+
+statesman:
+  objectStorageSecret:
+    create: true
+    name: statesman-object-storage
+    bucket: opentaco
+```
+
+### Using Google Cloud Storage
+
+```yaml
+taco-statesman:
+  taco:
+    storage:
+      type: "s3"  # GCS is S3-compatible
+      s3:
+        bucket: "opentaco-states"
+        region: "auto"
+        endpoint: "https://storage.googleapis.com"
+        # Use Workload Identity or HMAC keys
+```
+
+## Ingress Configuration
+
+### nginx-ingress
+
+```yaml
+taco-ui:
+  ui:
+    ingress:
+      enabled: true
+      className: "nginx"
+      annotations:
+        cert-manager.io/cluster-issuer: "letsencrypt-prod"
+        nginx.ingress.kubernetes.io/ssl-redirect: "true"
+        nginx.ingress.kubernetes.io/proxy-body-size: "100m"
+      hosts:
+        - host: app.yourdomain.com
+          paths:
+            - path: /
+              pathType: Prefix
+      tls:
+        - secretName: opentaco-ui-tls
+          hosts:
+            - app.yourdomain.com
+```
+
+### Traefik
+
+```yaml
+taco-ui:
+  ui:
+    ingress:
+      enabled: true
+      className: "traefik"
+      annotations:
+        traefik.ingress.kubernetes.io/router.tls: "true"
+      hosts:
+        - host: app.yourdomain.com
+          paths:
+            - path: /
+              pathType: Prefix
+```
+
+## Monitoring and Observability
+
+### Service Monitors (Prometheus)
+
+```yaml
+serviceMonitor:
+  enabled: true
+  interval: 30s
+  scrapeTimeout: 10s
+  labels:
+    prometheus: kube-prometheus
+```
+
+### Health Check Endpoints
+
+All services expose health endpoints:
+
+- Orchestrator: `http://taco-orchestrator:3000/health`
+- Statesman: `http://taco-statesman:8080/health`
+- Drift: `http://taco-drift:3000/health`
+- UI: `http://taco-ui:3030/api/health`
+
+## Scaling and High Availability
+
+### Horizontal Pod Autoscaling
+
+```yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: taco-orchestrator
+  namespace: opentaco
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: taco-orchestrator
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+```
+
+### Pod Disruption Budgets
+
+```yaml
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: taco-orchestrator
+  namespace: opentaco
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: taco-orchestrator
+```
+
+## Upgrading
+
+```bash
+# Update Helm repository
+helm repo update
+
+# Check for updates
+helm search repo opentaco
+
+# Upgrade with new values
+helm upgrade opentaco opentaco/opentaco \
+  -f values.yaml \
+  -n opentaco
+
+# Rollback if needed
+helm rollback opentaco -n opentaco
+```
+
+## Troubleshooting
+
+### Check Pod Status
+
+```bash
+kubectl get pods -n opentaco
+kubectl describe pod <pod-name> -n opentaco
+kubectl logs <pod-name> -n opentaco
+```
+
+### Database Connection Issues
+
+```bash
+# Test database connectivity
+kubectl run -it --rm debug --image=postgres:16 --restart=Never -n opentaco -- \
+  psql -h postgresql.default.svc.cluster.local -U postgres -d orchestrator
+```
+
+### Secret Issues
+
+```bash
+# Verify secrets exist
+kubectl get secrets -n opentaco
+
+# Check secret contents (base64 encoded)
+kubectl get secret taco-orchestrator-secrets -n opentaco -o yaml
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Configuration Reference" icon="gear" href="/self-hosting/configuration">
+    Complete environment variable reference
+  </Card>
+  <Card title="Docker Compose" icon="docker" href="/self-hosting/docker-compose">
+    Simpler deployment option
+  </Card>
+</CardGroup>

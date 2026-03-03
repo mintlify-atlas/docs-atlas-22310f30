@@ -1,0 +1,390 @@
+---
+title: "Custom Terraform Commands"
+description: "Extend Digger workflows with custom commands and integrate third-party tools"
+---
+
+Digger allows you to customize the Terraform workflow by adding custom steps before, after, or in place of standard Terraform commands. This is useful for integrating security scanning, cost estimation, compliance checks, or any custom tooling.
+
+## Basic Custom Steps
+
+Add custom commands using the `run` step type in your workflow:
+
+```yaml
+workflows:
+  default:
+    plan:
+      steps:
+        - init
+        - run: echo "Running custom validation"
+        - plan
+        - run: echo "Plan complete"
+```
+
+Custom steps can:
+- Run before/after Terraform commands
+- Execute any shell command available in your CI environment
+- Access Digger environment variables
+- Output to PR comments
+
+## Environment Variables
+
+Digger provides environment variables for building dynamic workflows:
+
+| Variable | Description | Example |
+|----------|-------------|----------|
+| `$DEFAULT_BRANCH` | Repository's default branch | `main` |
+| `$PR_BRANCH` | Current pull request branch | `feature/new-resource` |
+| `$PROJECT_NAME` | Name of the project being run | `production` |
+| `$DIGGER_OUT` | Path to file for PR comment output | `/tmp/digger-out.log` |
+| `$DIGGER_PLANFILE` | Path where plan file should be written | `/tmp/plan.tfplan` |
+| `$RUNNER_TEMP` | CI runner's temp directory | `/tmp` |
+
+### Using $DIGGER_OUT
+
+Write to `$DIGGER_OUT` to append custom output to PR comments:
+
+```yaml
+workflows:
+  with-custom-output:
+    plan:
+      steps:
+        - init
+        - plan
+        - run: echo "## Custom Report" >> $DIGGER_OUT
+        - run: echo "Build completed at $(date)" >> $DIGGER_OUT
+```
+
+The content will appear in the PR comment as "Additional Output".
+
+## Common Use Cases
+
+### Security Scanning
+
+Run security checks before applying changes:
+
+```yaml
+workflows:
+  secure:
+    plan:
+      steps:
+        - init
+        - plan
+        - run: tfsec . --format=lovely | tee -a $DIGGER_OUT
+        - run: trivy config . | tee -a $DIGGER_OUT
+    apply:
+      steps:
+        - init
+        - apply
+```
+
+### Cost Estimation
+
+Integrate cost analysis tools:
+
+```yaml
+workflows:
+  with-costs:
+    plan:
+      steps:
+        - init
+        - plan
+        - run: infracost breakdown --path=. | tee -a $DIGGER_OUT
+```
+
+See [Using Infracost](/guides/using-infracost) for detailed setup.
+
+### Code Formatting
+
+Enforce formatting standards:
+
+```yaml
+workflows:
+  strict:
+    plan:
+      steps:
+        - run: terraform fmt -check -diff -recursive
+        - init
+        - plan
+    apply:
+      steps:
+        - run: terraform fmt -check -diff -recursive
+        - init
+        - apply
+```
+
+### Multi-Step Validation
+
+Chain multiple validation tools:
+
+```yaml
+workflows:
+  validation:
+    plan:
+      steps:
+        - run: terraform fmt -check
+        - run: terraform validate
+        - run: tflint --format=compact
+        - run: checkov -d . --framework terraform | tee -a $DIGGER_OUT
+        - init
+        - plan
+```
+
+## Custom Shell
+
+Specify a custom shell for your commands:
+
+```yaml
+workflows:
+  default:
+    plan:
+      steps:
+        - run: echo $SHELL
+          shell: zsh
+        - init
+        - plan
+```
+
+Supported shells depend on your CI environment (typically `bash`, `sh`, `zsh`).
+
+## Overriding Terraform Commands
+
+<Warning>
+This is an advanced use case. For most scenarios, use [plan artifacts](/ce/howto/plan-artifacts) instead.
+</Warning>
+
+You can completely replace Terraform commands with custom implementations:
+
+```yaml
+workflows:
+  custom-plan:
+    plan:
+      steps:
+        - init
+        # Exclude plan step, use custom command
+        - run: terraform plan -input=false -refresh -no-color -out $DIGGER_PLANFILE
+```
+
+**Important:** When overriding plan:
+- Use `-out $DIGGER_PLANFILE` to write the plan file
+- The plan file will be used by post-processing steps
+- Required for [plan persistence](/ce/howto/store-plans-in-a-bucket)
+
+### Custom Apply with Plan File
+
+```yaml
+workflows:
+  custom-commands:
+    plan:
+      steps:
+        - init
+        - run: terraform plan -input=false -refresh -no-color -out $DIGGER_PLANFILE
+    apply:
+      steps:
+        - init
+        - run: terraform apply -input=false -no-color $DIGGER_PLANFILE
+```
+
+<Note>
+`$DIGGER_PLANFILE` is only available during apply if [plan persistence](/ce/howto/store-plans-in-a-bucket) is configured.
+</Note>
+
+## Adding Extra Arguments
+
+Add arguments to standard Terraform commands:
+
+```yaml
+workflows:
+  default:
+    plan:
+      steps:
+        - init:
+            extra_args: ["-backend-config=backend.hcl"]
+        - plan:
+            extra_args: ["-var-file=prod.tfvars"]
+    apply:
+      steps:
+        - init:
+            extra_args: ["-backend-config=backend.hcl"]
+        - apply:
+            extra_args: ["-compact-warnings"]
+```
+
+## Conditional Execution
+
+Use shell conditionals for environment-specific commands:
+
+```yaml
+workflows:
+  conditional:
+    plan:
+      steps:
+        - init
+        - plan
+        - run: |
+            if [ "$PROJECT_NAME" = "production" ]; then
+              echo "Running production-specific checks" | tee -a $DIGGER_OUT
+              terraform-compliance -p plan.json -f compliance/
+            fi
+```
+
+## Branch-Specific Workflows
+
+Run different commands based on the branch:
+
+```yaml
+workflows:
+  branch-aware:
+    plan:
+      steps:
+        - init
+        - plan
+        - run: |
+            if [ "$PR_BRANCH" = "main" ] || [ "$PR_BRANCH" = "master" ]; then
+              echo "Main branch - running full validation" | tee -a $DIGGER_OUT
+              checkov -d . --framework terraform
+            else
+              echo "Feature branch - running quick checks" | tee -a $DIGGER_OUT
+              terraform validate
+            fi
+```
+
+## Error Handling
+
+By default, workflows stop on first error. Use shell features to continue:
+
+```yaml
+workflows:
+  resilient:
+    plan:
+      steps:
+        - init
+        - plan
+        # Run but don't fail on errors
+        - run: tflint || true
+        # Capture exit code
+        - run: |
+            if ! checkov -d .; then
+              echo "⚠️ Checkov found issues (non-blocking)" | tee -a $DIGGER_OUT
+            fi
+```
+
+## Notification Integration
+
+Send notifications from custom steps:
+
+```yaml
+workflows:
+  with-notifications:
+    apply:
+      steps:
+        - init
+        - apply
+        - run: |
+            curl -X POST $SLACK_WEBHOOK \
+              -H 'Content-Type: application/json' \
+              -d '{"text":"Terraform apply completed for '$PROJECT_NAME'"}'
+```
+
+## Working with Multiple Environments
+
+Switch between environments during workflow:
+
+```yaml
+workflows:
+  multi-env:
+    plan:
+      steps:
+        - init
+        - plan
+        # Generate baseline from main branch
+        - run: |
+            git checkout $DEFAULT_BRANCH
+            terraform init
+            terraform plan -out=/tmp/baseline.tfplan
+            git checkout $PR_BRANCH
+        # Compare with current plan
+        - run: terraform show -json /tmp/baseline.tfplan > /tmp/baseline.json
+        - run: terraform show -json $DIGGER_PLANFILE > /tmp/current.json
+        - run: diff /tmp/baseline.json /tmp/current.json | tee -a $DIGGER_OUT || true
+```
+
+## Testing Changes
+
+Run tests against planned infrastructure:
+
+```yaml
+workflows:
+  with-tests:
+    plan:
+      steps:
+        - init
+        - plan
+        - run: terraform-compliance -p plan.json -f compliance/
+        - run: terratest validate ./test/
+```
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Custom command not appearing in PR comments">
+    **Solution:**
+    Ensure you're writing to `$DIGGER_OUT`:
+    ```yaml
+    - run: echo "Output" | tee -a $DIGGER_OUT
+    ```
+    Or redirect:
+    ```yaml
+    - run: my-command >> $DIGGER_OUT
+    ```
+  </Accordion>
+
+  <Accordion title="Environment variable not available">
+    **Check:**
+    - Variable is in the [supported list](#environment-variables)
+    - Using correct syntax: `$VARIABLE` or `${VARIABLE}`
+    - For `$DIGGER_PLANFILE` during apply: [plan persistence](/ce/howto/store-plans-in-a-bucket) must be configured
+  </Accordion>
+
+  <Accordion title="Command fails but doesn't show in PR">
+    **Solution:**
+    By default, errors stop the workflow. To show failures:
+    ```yaml
+    - run: my-command 2>&1 | tee -a $DIGGER_OUT || echo "Command failed" | tee -a $DIGGER_OUT
+    ```
+  </Accordion>
+
+  <Accordion title="Binary not found">
+    **Solution:**
+    Install required tools in your CI environment:
+    ```yaml
+    steps:
+      - uses: actions/checkout@v4
+      
+      # Install custom tools
+      - name: Install tfsec
+        run: |
+          wget https://github.com/aquasecurity/tfsec/releases/download/v1.28.0/tfsec-linux-amd64
+          chmod +x tfsec-linux-amd64
+          sudo mv tfsec-linux-amd64 /usr/local/bin/tfsec
+      
+      - name: Run Digger
+        uses: diggerhq/digger@latest
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Best Practices
+
+1. **Keep steps focused** - One responsibility per step
+2. **Use tee for output** - Preserve command output while writing to `$DIGGER_OUT`
+3. **Handle errors gracefully** - Decide if errors should block deployment
+4. **Document custom commands** - Add comments explaining complex steps
+5. **Test in feature branches** - Verify custom commands before merging
+6. **Use environment variables** - Make workflows portable and maintainable
+
+## Related Resources
+
+- [Using Infracost](/guides/using-infracost) - Cost estimation integration
+- [Using Checkov](/guides/using-checkov) - Security scanning integration
+- [Plan Artifacts](/ce/howto/plan-artifacts) - Persist plans between steps
+- [Workflow Configuration](/ce/reference/digger.yml#workflow-configuration) - Complete reference

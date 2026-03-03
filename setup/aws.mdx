@@ -1,0 +1,418 @@
+---
+title: "AWS Setup"
+description: "Configure Digger with AWS credentials, IAM roles, DynamoDB locking, and S3 storage"
+---
+
+This guide covers AWS-specific setup for Digger, including authentication, permissions, and backend storage configuration.
+
+## Authentication Methods
+
+Digger supports two authentication methods with AWS:
+
+1. **Access Keys** - Static credentials (quick setup, less secure)
+2. **OIDC (Recommended)** - Federated identity (no static credentials, more secure)
+
+## OIDC Authentication (Recommended)
+
+<Steps>
+
+### Create an IAM OIDC Provider
+
+1. Go to **IAM** → **Identity providers** → **Add provider**
+2. Select **OpenID Connect**
+3. Provider URL: `https://token.actions.githubusercontent.com`
+4. Audience: `sts.amazonaws.com`
+5. Click **Add provider**
+
+### Create an IAM Role for GitHub Actions
+
+1. Go to **IAM** → **Roles** → **Create role**
+2. Select **Web identity**
+3. Choose the OIDC provider created above
+4. For Audience, select `sts.amazonaws.com`
+5. Click **Next**
+6. Attach the required policies (see [IAM Permissions](#iam-permissions) below)
+7. Name the role (e.g., `digger-github-actions`)
+8. Click **Create role**
+
+### Configure Trust Relationship
+
+Edit the role's trust relationship to restrict access to your repository:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "Federated": "arn:aws:iam::{AccountID}:oidc-provider/token.actions.githubusercontent.com"
+      },
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
+        },
+        "StringLike": {
+          "token.actions.githubusercontent.com:sub": "repo:{GitHubOrg}/{RepoName}:*"
+        }
+      }
+    }
+  ]
+}
+```
+
+### Configure GitHub Actions Workflow
+
+From `action.yml:355-362`, use the OIDC authentication:
+
+```yaml
+name: Digger Workflow
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_name:
+        required: false
+      spec:
+        required: true
+
+run-name: '${{inputs.run_name}}'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write      # Required for OIDC
+      pull-requests: write
+      issues: read
+      statuses: write
+
+    steps:
+      - name: digger run
+        uses: diggerhq/digger@vLatest
+        with:
+          setup-aws: true
+          aws-role-to-assume: arn:aws:iam::{AccountID}:role/{RoleName}
+          aws-region: us-east-1
+          digger-spec: ${{ inputs.spec }}
+        env:
+          GITHUB_CONTEXT: ${{ toJson(github) }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+</Steps>
+
+## Access Keys Authentication
+
+<Warning>
+Access keys provide long-term credentials. OIDC is recommended for better security.
+</Warning>
+
+<Steps>
+
+### Create IAM User
+
+1. Go to **IAM** → **Users** → **Add users**
+2. Name the user (e.g., `digger-ci`)
+3. Select **Access key - Programmatic access**
+4. Attach policies (see [IAM Permissions](#iam-permissions))
+5. Save the Access Key ID and Secret Access Key
+
+### Add Secrets to GitHub
+
+1. Go to repository **Settings** → **Secrets and variables** → **Actions**
+2. Add the following secrets:
+   - `AWS_ACCESS_KEY_ID`
+   - `AWS_SECRET_ACCESS_KEY`
+
+### Configure Workflow
+
+From `action.yml:346-353`:
+
+```yaml
+steps:
+  - name: digger run
+    uses: diggerhq/digger@vLatest
+    with:
+      setup-aws: true
+      aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      aws-region: us-east-1
+    env:
+      GITHUB_CONTEXT: ${{ toJson(github) }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+</Steps>
+
+## IAM Permissions
+
+### Terraform State Access
+
+Permissions needed to read/write Terraform state from S3:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject",
+        "s3:ListBucket"
+      ],
+      "Resource": [
+        "arn:aws:s3:::my-terraform-state-bucket",
+        "arn:aws:s3:::my-terraform-state-bucket/*"
+      ]
+    }
+  ]
+}
+```
+
+### DynamoDB Lock Table Access
+
+Required for backendless mode with PR locking. From source file `ce/cloud-providers/aws.mdx:12-47`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListAndDescribe",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:List*",
+        "dynamodb:DescribeReservedCapacity*",
+        "dynamodb:DescribeLimits",
+        "dynamodb:DescribeTimeToLive"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "SpecificTable",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:BatchGet*",
+        "dynamodb:DescribeStream",
+        "dynamodb:DescribeTable",
+        "dynamodb:Get*",
+        "dynamodb:Query",
+        "dynamodb:Scan",
+        "dynamodb:BatchWrite*",
+        "dynamodb:CreateTable",
+        "dynamodb:Delete*",
+        "dynamodb:Update*",
+        "dynamodb:PutItem"
+      ],
+      "Resource": "arn:aws:dynamodb:*:*:table/DiggerDynamoDBLockTable"
+    }
+  ]
+}
+```
+
+<Note>
+Digger automatically creates the `DiggerDynamoDBLockTable` on first run if it doesn't exist. This policy includes the `dynamodb:CreateTable` permission for that purpose.
+</Note>
+
+### Infrastructure Provisioning
+
+Add permissions for the AWS resources your Terraform will manage:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "ec2:*",
+        "rds:*",
+        "s3:*",
+        "iam:*"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+<Warning>
+The above is an example. Follow the principle of least privilege and grant only the permissions your Terraform code requires.
+</Warning>
+
+## DynamoDB Locking (Backendless Mode)
+
+<Note>
+This setup is only required for backendless mode (`no-backend: true`). With the OpenTaco backend/orchestrator, locks are stored in the backend database.
+</Note>
+
+Digger uses DynamoDB for distributed locking in backendless mode to prevent concurrent Terraform runs.
+
+### Automatic Table Creation
+
+Digger checks for `DiggerDynamoDBLockTable` on first run and creates it automatically if missing. Ensure the IAM role has `dynamodb:CreateTable` permission.
+
+### Manual Table Creation
+
+To create the table manually:
+
+1. Go to **DynamoDB** → **Tables** → **Create table**
+2. Table name: `DiggerDynamoDBLockTable`
+3. Partition key: `LockID` (String)
+4. Use default settings
+5. Click **Create table**
+
+## S3 Plan Storage
+
+Store Terraform plans in S3 for better collaboration and audit trails.
+
+### Create S3 Bucket
+
+```bash
+aws s3 mb s3://my-terraform-plans --region us-east-1
+```
+
+### Enable Encryption
+
+<CodeGroup>
+
+```bash SSE-S3 (AES256)
+aws s3api put-bucket-encryption \
+  --bucket my-terraform-plans \
+  --server-side-encryption-configuration '{
+    "Rules": [{
+      "ApplyServerSideEncryptionByDefault": {
+        "SSEAlgorithm": "AES256"
+      }
+    }]
+  }'
+```
+
+```bash SSE-KMS
+aws s3api put-bucket-encryption \
+  --bucket my-terraform-plans \
+  --server-side-encryption-configuration '{
+    "Rules": [{
+      "ApplyServerSideEncryptionByDefault": {
+        "SSEAlgorithm": "aws:kms",
+        "KMSMasterKeyID": "arn:aws:kms:us-east-1:123456789012:key/12345678-1234-1234-1234-123456789012"
+      }
+    }]
+  }'
+```
+
+</CodeGroup>
+
+### Configure Workflow
+
+From `action.yml:134-150`:
+
+<CodeGroup>
+
+```yaml AES256 Encryption
+steps:
+  - name: digger run
+    uses: diggerhq/digger@vLatest
+    with:
+      setup-aws: true
+      upload-plan-destination: "aws"
+      upload-plan-destination-s3-bucket: "my-terraform-plans"
+      upload-plan-destination-s3-encryption-enabled: "true"
+      upload-plan-destination-s3-encryption-type: "AES256"
+```
+
+```yaml KMS Encryption
+steps:
+  - name: digger run
+    uses: diggerhq/digger@vLatest
+    with:
+      setup-aws: true
+      upload-plan-destination: "aws"
+      upload-plan-destination-s3-bucket: "my-terraform-plans"
+      upload-plan-destination-s3-encryption-enabled: "true"
+      upload-plan-destination-s3-encryption-type: "KMS"
+      upload-plan-destination-s3-encryption-kms-key-id: "arn:aws:kms:..."
+```
+
+</CodeGroup>
+
+## Advanced Configuration
+
+### Custom Role Duration
+
+From `action.yml:44-46`, configure OIDC role session duration:
+
+```yaml
+with:
+  aws-role-duration-seconds: 7200  # 2 hours (default: 3600)
+```
+
+Acceptable values: 900 seconds (15 minutes) to 43200 seconds (12 hours)
+
+### Custom Web Identity Token File
+
+From `action.yml:37-38`:
+
+```yaml
+with:
+  aws-web-identity-token-file: "/path/to/token"
+```
+
+### Multi-Region Setup
+
+```yaml
+strategy:
+  matrix:
+    region: [us-east-1, eu-west-1, ap-southeast-1]
+
+steps:
+  - name: digger run
+    uses: diggerhq/digger@vLatest
+    with:
+      setup-aws: true
+      aws-region: ${{ matrix.region }}
+```
+
+## Troubleshooting
+
+### OIDC Authentication Failures
+
+**Error**: `An error occurred (AccessDenied) when calling the AssumeRoleWithWebIdentity operation`
+
+**Solution**: Verify the trust relationship in your IAM role allows your repository:
+- Check the `StringLike` condition matches your repo path
+- Ensure `id-token: write` permission is set in the workflow
+
+### DynamoDB Table Access Denied
+
+**Error**: `User is not authorized to perform: dynamodb:CreateTable`
+
+**Solution**: Add the `dynamodb:CreateTable` permission to the IAM policy, or create the table manually.
+
+### S3 Encryption Errors
+
+**Error**: `AccessDenied: User is not authorized to perform: kms:GenerateDataKey`
+
+**Solution**: Add KMS permissions to the IAM role:
+
+```json
+{
+  "Effect": "Allow",
+  "Action": [
+    "kms:Decrypt",
+    "kms:GenerateDataKey"
+  ],
+  "Resource": "arn:aws:kms:us-east-1:123456789012:key/your-key-id"
+}
+```
+
+## Next Steps
+
+- [Multi-account AWS setup](/guides/multi-account-aws)
+- [Configure S3 caching](/setup/github-actions#caching-dependencies)
+- [Set up drift detection](/features/drift-detection)

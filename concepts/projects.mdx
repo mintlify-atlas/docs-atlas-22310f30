@@ -1,0 +1,313 @@
+---
+title: "Projects"
+description: "Understanding Digger projects and the digger.yml configuration structure"
+---
+
+A Digger project represents a Terraform/Terragrunt/OpenTofu/Pulumi configuration that should be managed as a unit. Projects are defined in your `digger.yml` configuration file.
+
+## Project Structure
+
+Each project has the following properties:
+
+```go
+type Project struct {
+    Name                 string       // Unique project identifier
+    Alias                string       // Human-readable display name
+    Dir                  string       // Directory containing IaC files
+    Workspace            string       // Terraform workspace to use
+    Terragrunt           bool         // Use Terragrunt
+    OpenTofu             bool         // Use OpenTofu
+    Pulumi               bool         // Use Pulumi
+    Workflow             string       // Workflow name to use
+    IncludePatterns      []string     // Files that trigger this project
+    ExcludePatterns      []string     // Files to ignore
+    DependencyProjects   []string     // Projects that must run first
+    ApplyRequirements    []string     // Conditions for apply
+    AwsRoleToAssume      *AssumeRoleForProject
+}
+```
+
+## Basic Configuration
+
+<Accordion title="Manual Project Definition">
+  Define projects explicitly in your `digger.yml`:
+
+  ```yaml
+  projects:
+    - name: production
+      dir: infrastructure/prod
+      workspace: default
+      workflow: default
+      include_patterns:
+        - "infrastructure/prod/**/*.tf"
+      exclude_patterns:
+        - "**/*.md"
+  
+    - name: staging
+      dir: infrastructure/staging
+      workspace: default
+      workflow: default
+  ```
+</Accordion>
+
+<Accordion title="Auto-Generated Projects">
+  Let Digger automatically discover projects:
+
+  ```yaml
+  generate_projects:
+    include: "infrastructure/*"
+    exclude: "infrastructure/modules"
+  ```
+
+  Digger will walk the directory tree and create a project for each folder containing `.tf` files:
+
+  ```go
+  func (walker *FileSystemTopLevelTerraformDirWalker) GetDirs(workingDir string, configYaml *DiggerConfigYaml) ([]string, error) {
+      // Find directories with .tf files
+      terraformFiles, _ := GetFilesWithExtension(path, ".tf")
+      if len(terraformFiles) > 0 {
+          dirs = append(dirs, relPath)
+      }
+  }
+  ```
+</Accordion>
+
+<Accordion title="Block-Based Generation">
+  For complex setups, use blocks to organize project generation:
+
+  ```yaml
+  generate_projects:
+    blocks:
+      - name: prod-apps
+        include: "infrastructure/prod/*"
+        exclude: "infrastructure/prod/shared"
+        workflow: production
+        
+      - name: staging-apps  
+        include: "infrastructure/staging/*"
+        workflow: default
+  ```
+</Accordion>
+
+## Project Impact Detection
+
+Digger determines which projects are impacted by comparing changed files against include/exclude patterns:
+
+```go
+func (c *DiggerConfig) GetModifiedProjects(changedFiles []string) ([]Project, map[string]ProjectToSourceMapping) {
+    for _, project := range c.Projects {
+        for _, changedFile := range changedFiles {
+            if MatchIncludeExcludePatternsToFile(changedFile, includePatterns, excludePatterns) {
+                result = append(result, project)
+            }
+        }
+    }
+}
+```
+
+<Note>
+By default, Digger includes all files in the project directory. Use `include_patterns` to be more specific and `exclude_patterns` to ignore documentation, READMEs, etc.
+</Note>
+
+## IaC Tool Selection
+
+Specify which Infrastructure as Code tool to use:
+
+```yaml
+projects:
+  # Terraform (default)
+  - name: tf-project
+    dir: terraform/
+    
+  # Terragrunt
+  - name: tg-project
+    dir: terragrunt/
+    terragrunt: true
+    
+  # OpenTofu
+  - name: tofu-project
+    dir: opentofu/
+    opentofu: true
+    
+  # Pulumi
+  - name: pulumi-project
+    dir: pulumi/
+    pulumi: true
+    pulumi_stack: production
+```
+
+<Info>
+Only one IaC tool can be specified per project. Digger validates this during configuration loading:
+
+```go
+if nOfIac > 1 {
+    return fmt.Errorf("project %v has more than one IAC defined", project.Name)
+}
+```
+</Info>
+
+## Project Dependencies
+
+Define dependencies to control execution order:
+
+```yaml
+projects:
+  - name: networking
+    dir: infrastructure/network
+    
+  - name: database
+    dir: infrastructure/database
+    depends_on:
+      - networking
+      
+  - name: application
+    dir: infrastructure/app
+    depends_on:
+      - networking
+      - database
+```
+
+Digger builds a dependency graph and executes projects in topological order:
+
+```go
+func SortedCommandsByDependency(project []orchestrator.Job, dependencyGraph *graph.Graph[string, config.Project]) []orchestrator.Job {
+    sortedGraph, err := graph.StableTopologicalSort(*dependencyGraph, func(s string, s2 string) bool {
+        return s < s2
+    })
+    // Return jobs sorted by dependencies
+}
+```
+
+## Apply Requirements
+
+Control when applies are allowed to run:
+
+```yaml
+projects:
+  - name: production
+    dir: infrastructure/prod
+    apply_requirements:
+      - approved       # At least one approval required
+      - mergeable      # PR must be mergeable
+      - undiverged     # Branch must be up to date
+```
+
+<Accordion title="Available Requirements">
+  - **approved** - PR must have at least one approval
+  - **mergeable** - PR must be in a mergeable state
+  - **undiverged** - PR branch must be up to date with base
+
+  ```go
+  const ApplyRequirementsApproved = "approved"
+  const ApplyRequirementsMergeable = "mergeable" 
+  const ApplyRequirementsUndiverged = "undiverged"
+  ```
+</Accordion>
+
+## AWS Role Assumption
+
+Configure AWS role assumption per project:
+
+```yaml
+projects:
+  - name: production
+    dir: infrastructure/prod
+    aws_role_to_assume:
+      state: "arn:aws:iam::123456789:role/digger-prod-state"
+      command: "arn:aws:iam::123456789:role/digger-prod-apply"
+      aws_role_region: us-east-1
+```
+
+Digger will assume the specified roles:
+- **state** - Used for Terraform backend operations (init)
+- **command** - Used for plan/apply operations
+
+```go
+type AssumeRoleForProject struct {
+    AwsRoleRegion string
+    State         string
+    Command       string
+}
+```
+
+## Workspace Management
+
+Specify Terraform workspaces:
+
+```yaml
+projects:
+  - name: app-dev
+    dir: infrastructure/app
+    workspace: development
+    
+  - name: app-prod
+    dir: infrastructure/app
+    workspace: production
+```
+
+The CLI selects the appropriate workspace before running commands:
+
+```go
+terraformExecutor = execution.Terraform{
+    WorkingDir: projectPath, 
+    Workspace: job.ProjectWorkspace
+}
+```
+
+## Terragrunt Projects
+
+For Terragrunt projects, Digger automatically discovers dependencies:
+
+```yaml
+generate_projects:
+  blocks:
+    - name: terragrunt-stack
+      terragrunt: true
+      root_dir: infrastructure/live
+```
+
+Digger parses `terragrunt.hcl` files to build the dependency graph:
+
+```go
+atlantisConfig, projectDependsOnMap, err := tac.Parse(
+    root,
+    parsingConfig.ProjectHclFiles,
+    projectExternalChilds,
+    parsingConfig.AutoMerge,
+    parallel,
+    parsingConfig.FilterPaths,
+    // ...
+)
+```
+
+<Info>
+Terragrunt projects include files referenced via `dependency` and `include` blocks in their include patterns.
+</Info>
+
+## Validation
+
+Digger validates your configuration on load:
+
+```go
+func ValidateDiggerConfig(config *DiggerConfig) error {
+    // Validate projects
+    err := ValidateProjects(config)
+    
+    // Ensure workflows exist
+    for _, p := range config.Projects {
+        _, ok := config.Workflows[p.Workflow]
+        if !ok {
+            return fmt.Errorf("workflow '%s' not found for project '%s'", p.Workflow, p.Name)
+        }
+    }
+    
+    // Validate apply requirements
+    err = validateApplyRequirements(p.ApplyRequirements)
+}
+```
+
+Common validation errors:
+- Missing workflow definitions
+- Multiple IaC tools specified
+- Invalid apply requirements
+- Pulumi project without a stack

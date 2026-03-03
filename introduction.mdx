@@ -1,0 +1,183 @@
+---
+title: "Introduction to Digger"
+description: "Run Terraform and OpenTofu in your CI/CD pipeline with PR automation, drift detection, and secure cloud access"
+---
+
+Digger is an open-source infrastructure automation platform that runs Terraform and OpenTofu directly in your existing CI/CD system. Instead of managing separate infrastructure for Terraform execution, Digger leverages your GitHub Actions runners, GitLab CI, or other CI platforms you already use.
+
+<Note>
+  **Why Digger?** Keep your cloud credentials in CI where they belong, avoid paying for duplicate compute, and maintain full control over your infrastructure automation.
+</Note>
+
+## Key features
+
+<CardGroup cols={2}>
+  <Card
+    title="PR automation"
+    icon="code-pull-request"
+    href="/features/pr-automation"
+  >
+    Automatically run `terraform plan` on pull requests and `apply` via PR comments. Get plan results directly in your GitHub PRs with full approval workflows.
+  </Card>
+  
+  <Card
+    title="Drift detection"
+    icon="triangle-exclamation"
+    href="/features/drift-detection"
+  >
+    Detect infrastructure drift on a schedule and get notified via Slack or GitHub Issues when your actual infrastructure diverges from code.
+  </Card>
+  
+  <Card
+    title="Secure by design"
+    icon="shield-check"
+    href="/setup/github-actions"
+  >
+    Cloud credentials stay in your CI environment. No need to share AWS keys, GCP service accounts, or Azure credentials with third-party services.
+  </Card>
+  
+  <Card
+    title="Built for scale"
+    icon="rocket"
+    href="/architecture"
+  >
+    Run multiple Terraform projects in parallel using your CI's native concurrency. No bottlenecks from shared runners.
+  </Card>
+  
+  <Card
+    title="Policy enforcement"
+    icon="gavel"
+    href="/features/opa-policies"
+  >
+    Enforce guardrails with Open Policy Agent (OPA) policies. Control who can apply changes and what infrastructure changes are allowed.
+  </Card>
+  
+  <Card
+    title="PR-level locking"
+    icon="lock"
+    href="/features/locking"
+  >
+    Prevent concurrent modifications with PR-level locks on top of Terraform's native state locking. Avoid race conditions across multiple PRs.
+  </Card>
+</CardGroup>
+
+## How it works
+
+Digger consists of two main components that work together:
+
+1. **CLI** - Runs inside your CI jobs, executes Terraform/OpenTofu commands, and manages locks
+2. **Orchestrator** - Receives GitHub webhooks and triggers CI workflows with the right parameters
+
+```mermaid
+graph LR
+    A[Pull Request] --> B[GitHub Webhook]
+    B --> C[Digger Orchestrator]
+    C --> D[GitHub Actions Workflow]
+    D --> E[Digger CLI]
+    E --> F[Terraform/OpenTofu]
+    F --> G[Cloud Provider]
+    E --> H[Post Results to PR]
+```
+
+<Note>
+  Learn more about Digger's architecture in the [Architecture](/architecture) guide.
+</Note>
+
+## Supported platforms
+
+<AccordionGroup>
+  <Accordion title="CI/CD platforms">
+    - GitHub Actions (full support)
+    - GitLab CI (full support)
+    - Azure DevOps (beta)
+    - Jenkins (beta)
+    - Any CI system via manual mode
+  </Accordion>
+  
+  <Accordion title="Cloud providers">
+    - AWS (with OIDC or static credentials)
+    - Google Cloud Platform (with OIDC or service account keys)
+    - Azure (with OIDC)
+    - Any cloud provider supported by Terraform/OpenTofu
+  </Accordion>
+  
+  <Accordion title="IaC tools">
+    - Terraform (all versions)
+    - OpenTofu (all versions)
+    - Terragrunt (with auto-discovery)
+  </Accordion>
+</AccordionGroup>
+
+## Quick comparison
+
+### Digger vs Atlantis
+
+- **No server to maintain** - Digger's orchestrator can be cloud-hosted or self-hosted, but you don't need to run it yourself to get started
+- **Runs in your CI** - Use your existing GitHub Actions runners instead of managing separate infrastructure
+- **Parallel execution** - Multiple projects can run simultaneously using CI concurrency
+- **RBAC with OPA** - Fine-grained access control and policy enforcement
+- **Drift detection** - Built-in scheduled drift detection and remediation
+
+### Digger vs Terraform Cloud
+
+- **Open source** - Self-host the orchestrator if needed, no vendor lock-in
+- **No usage limits** - Run unlimited Terraform plans and applies on all tiers
+- **Runs in your CI** - Credentials stay in your GitHub Actions secrets, not shared with third parties
+- **PR automation** - Apply changes before merge, not just after
+- **No cost scaling** - Your CI compute costs don't scale with Terraform usage
+
+## Get started
+
+<Card
+  title="Quickstart guide"
+  icon="bolt"
+  href="/quickstart"
+>
+  Get Digger running in GitHub Actions with Terraform in under 10 minutes
+</Card>
+
+<CardGroup cols={3}>
+  <Card
+    title="Architecture"
+    icon="sitemap"
+    href="/architecture"
+  >
+    Understand how the CLI and orchestrator work together
+  </Card>
+  
+  <Card
+    title="Setup AWS"
+    icon="aws"
+    href="/setup/aws"
+  >
+    Configure AWS authentication with OIDC
+  </Card>
+  
+  <Card
+    title="Configuration"
+    icon="gear"
+    href="/configuration/digger-yml"
+  >
+    Learn how to configure digger.yml
+  </Card>
+</CardGroup>
+
+## Community and support
+
+<CardGroup cols={2}>
+  <Card
+    title="Community Slack"
+    icon="slack"
+    href="https://bit.ly/diggercommunity"
+  >
+    Join our community Slack for questions and discussion
+  </Card>
+  
+  <Card
+    title="GitHub"
+    icon="github"
+    href="https://github.com/diggerhq/digger"
+  >
+    Report issues, request features, and contribute to the project
+  </Card>
+</CardGroup>

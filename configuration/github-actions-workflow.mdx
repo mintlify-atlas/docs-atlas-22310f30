@@ -1,0 +1,534 @@
+---
+title: "GitHub Actions Workflow"
+description: "Configure Digger with GitHub Actions for automated Terraform workflows"
+---
+
+Digger integrates with GitHub Actions to automate Terraform operations on pull requests and repository events.
+
+## Basic Workflow Setup
+
+Create `.github/workflows/digger.yml` in your repository:
+
+```yaml
+name: Digger Workflow
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    branches:
+      - main
+  issue_comment:
+    types: [created]
+  push:
+    branches:
+      - main
+
+jobs:
+  digger:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Run Digger
+        uses: diggerhq/digger@latest
+        with:
+          setup-terraform: true
+          terraform-version: v1.5.5
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+## Action Inputs
+
+The Digger action accepts the following inputs:
+
+### Terraform Setup
+
+<ParamField path="setup-terraform" type="boolean" default="false">
+  Install and configure Terraform.
+</ParamField>
+
+<ParamField path="terraform-version" type="string" default="v1.5.5">
+  Terraform version to install.
+</ParamField>
+
+<ParamField path="terraform-tfe-token" type="string">
+  Terraform Cloud/Enterprise API token.
+</ParamField>
+
+<ParamField path="terraform-tfe-hostname" type="string">
+  Terraform Cloud/Enterprise hostname.
+</ParamField>
+
+### Terragrunt Setup
+
+<ParamField path="setup-terragrunt" type="boolean" default="false">
+  Install and configure Terragrunt.
+</ParamField>
+
+<ParamField path="terragrunt-version" type="string" default="v0.73.7">
+  Terragrunt version to install.
+</ParamField>
+
+### OpenTofu Setup
+
+<ParamField path="setup-opentofu" type="boolean" default="false">
+  Install and configure OpenTofu.
+</ParamField>
+
+<ParamField path="opentofu-version" type="string" default="v1.6.1">
+  OpenTofu version to install.
+</ParamField>
+
+<ParamField path="opentofu-tfe-token" type="string">
+  OpenTofu Cloud API token.
+</ParamField>
+
+<ParamField path="opentofu-tfe-hostname" type="string">
+  OpenTofu Cloud hostname.
+</ParamField>
+
+### Pulumi Setup
+
+<ParamField path="setup-pulumi" type="boolean" default="false">
+  Install and configure Pulumi.
+</ParamField>
+
+<ParamField path="pulumi-version" type="string" default="v3.3.0">
+  Pulumi version to install.
+</ParamField>
+
+### AWS Configuration
+
+<ParamField path="setup-aws" type="boolean" default="false">
+  Configure AWS credentials.
+</ParamField>
+
+<ParamField path="aws-access-key-id" type="string">
+  AWS access key ID.
+</ParamField>
+
+<ParamField path="aws-secret-access-key" type="string">
+  AWS secret access key.
+</ParamField>
+
+<ParamField path="aws-role-to-assume" type="string">
+  ARN of AWS IAM role to assume using OIDC.
+</ParamField>
+
+<ParamField path="aws-region" type="string" default="us-east-1">
+  AWS region.
+</ParamField>
+
+<ParamField path="aws-role-duration-seconds" type="integer" default="3600">
+  AWS role session duration (900-43200 seconds).
+</ParamField>
+
+<ParamField path="aws-web-identity-token-file" type="string">
+  Path to web identity token file for OIDC.
+</ParamField>
+
+### Google Cloud Configuration
+
+<ParamField path="setup-google-cloud" type="boolean" default="false">
+  Configure Google Cloud credentials.
+</ParamField>
+
+<ParamField path="google-auth-credentials" type="string">
+  Service account key JSON for authentication.
+</ParamField>
+
+<ParamField path="google-workload-identity-provider" type="string">
+  Workload identity provider for OIDC auth.
+</ParamField>
+
+<ParamField path="google-workload-identity-provider-audience" type="string">
+  Audience parameter for workload identity provider.
+</ParamField>
+
+<ParamField path="google-service-account" type="string">
+  Service account email for workload identity.
+</ParamField>
+
+<ParamField path="google-lock-bucket" type="string">
+  GCP bucket name for state locking.
+</ParamField>
+
+### Azure Configuration
+
+<ParamField path="setup-azure" type="boolean" default="false">
+  Configure Azure credentials.
+</ParamField>
+
+<ParamField path="azure-client-id" type="string">
+  Azure client ID for OIDC authentication.
+</ParamField>
+
+<ParamField path="azure-tenant-id" type="string">
+  Azure tenant ID.
+</ParamField>
+
+<ParamField path="azure-subscription-id" type="string">
+  Azure subscription ID.
+</ParamField>
+
+### Digger Configuration
+
+<ParamField path="digger-hostname" type="string" default="https://cloud.digger.dev">
+  Digger backend hostname.
+</ParamField>
+
+<ParamField path="digger-token" type="string">
+  Digger authentication token.
+</ParamField>
+
+<ParamField path="digger-organisation" type="string">
+  Digger organization name.
+</ParamField>
+
+<ParamField path="digger-filename" type="string">
+  Custom Digger configuration filename.
+</ParamField>
+
+<ParamField path="no-backend" type="boolean" default="false">
+  Run in CLI-only mode without orchestrator backend.
+</ParamField>
+
+<ParamField path="digger-version" type="string">
+  Specific Digger CLI version to use (e.g., v0.1.0).
+</ParamField>
+
+<ParamField path="log-level" type="string" default="INFO">
+  Log level for Digger CLI. Options: DEBUG, INFO, WARN, ERROR.
+</ParamField>
+
+### Plan Storage
+
+<ParamField path="upload-plan-destination" type="string">
+  Where to store Terraform plans. Options: `aws`, `gcp`, `azure`, `github`.
+</ParamField>
+
+#### AWS S3 Storage
+
+<ParamField path="upload-plan-destination-s3-bucket" type="string">
+  S3 bucket name for plan storage.
+</ParamField>
+
+<ParamField path="upload-plan-destination-s3-encryption-enabled" type="boolean" default="false">
+  Enable S3 server-side encryption.
+</ParamField>
+
+<ParamField path="upload-plan-destination-s3-encryption-type" type="string" default="AES256">
+  S3 encryption type: `AES256` or `KMS`.
+</ParamField>
+
+<ParamField path="upload-plan-destination-s3-encryption-kms-key-id" type="string">
+  KMS key ID for S3 encryption (when type is KMS).
+</ParamField>
+
+#### Azure Blob Storage
+
+<ParamField path="upload-plan-destination-azure-container" type="string">
+  Azure storage container name.
+</ParamField>
+
+<ParamField path="upload-plan-destination-azure-storage-account" type="string">
+  Azure storage account name.
+</ParamField>
+
+#### GCP Cloud Storage
+
+<ParamField path="upload-plan-destination-gcp-bucket" type="string">
+  GCP bucket name for plan storage.
+</ParamField>
+
+### Other Tools
+
+<ParamField path="setup-tfenv" type="boolean" default="false">
+  Install tfenv for Terraform version management.
+</ParamField>
+
+<ParamField path="setup-checkov" type="boolean" default="false">
+  Install Checkov for security scanning.
+</ParamField>
+
+<ParamField path="checkov-version" type="string" default="3.2.22">
+  Checkov version to install.
+</ParamField>
+
+### Caching
+
+<ParamField path="cache-dependencies" type="boolean" default="false">
+  Use GitHub Actions cache for Terraform providers.
+</ParamField>
+
+<ParamField path="terraform-cache-dir" type="string">
+  Custom cache directory path (defaults to `${{github.workspace}}/cache`).
+</ParamField>
+
+<ParamField path="cache-dependencies-s3" type="boolean" default="false">
+  Use S3 for caching Terraform/Terragrunt dependencies.
+</ParamField>
+
+<ParamField path="cache-dependencies-s3-bucket" type="string">
+  S3 bucket name for dependency cache.
+</ParamField>
+
+<ParamField path="cache-dependencies-s3-bucket-prefix" type="string">
+  S3 key prefix for cache objects.
+</ParamField>
+
+<ParamField path="cache-dependencies-s3-region" type="string" default="us-east-1">
+  AWS region for S3 cache bucket.
+</ParamField>
+
+### Advanced Options
+
+<ParamField path="mode" type="string">
+  Execution mode: `manual`, `drift-detection`, or empty for normal operation.
+</ParamField>
+
+<ParamField path="command" type="string">
+  Command to run in manual mode: `digger plan` or `digger apply`.
+</ParamField>
+
+<ParamField path="project" type="string">
+  Specific project to run in manual mode.
+</ParamField>
+
+<ParamField path="disable-locking" type="boolean" default="false">
+  Disable state locking (deprecated, use `pr_locks` in digger.yml).
+</ParamField>
+
+<ParamField path="post-plans-as-one-comment" type="boolean" default="false">
+  Consolidate all plan outputs into a single comment.
+</ParamField>
+
+<ParamField path="reporting-strategy" type="string" default="comments_per_run">
+  Comment strategy: `comments_per_run` or `latest_run_comment`.
+</ParamField>
+
+## Complete Examples
+
+### Basic Setup with AWS
+
+```yaml
+name: Digger
+
+on:
+  pull_request:
+    branches: [main]
+  issue_comment:
+    types: [created]
+
+jobs:
+  digger:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    
+    steps:
+      - uses: actions/checkout@v4
+      
+      - uses: diggerhq/digger@latest
+        with:
+          setup-terraform: true
+          terraform-version: v1.5.5
+          setup-aws: true
+          aws-region: us-east-1
+          aws-role-to-assume: arn:aws:iam::123456789:role/github-actions
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+### With Terragrunt and GCP
+
+```yaml
+name: Digger
+
+on:
+  pull_request:
+    branches: [main]
+  issue_comment:
+    types: [created]
+
+jobs:
+  digger:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    
+    steps:
+      - uses: actions/checkout@v4
+      
+      - uses: diggerhq/digger@latest
+        with:
+          setup-terraform: true
+          terraform-version: v1.5.5
+          setup-terragrunt: true
+          terragrunt-version: v0.73.7
+          setup-google-cloud: true
+          google-workload-identity-provider: projects/123/locations/global/workloadIdentityPools/pool/providers/provider
+          google-service-account: terraform@project.iam.gserviceaccount.com
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+### With Plan Storage and Caching
+
+```yaml
+name: Digger
+
+on:
+  pull_request:
+    branches: [main]
+  issue_comment:
+    types: [created]
+
+jobs:
+  digger:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    
+    steps:
+      - uses: actions/checkout@v4
+      
+      - uses: diggerhq/digger@latest
+        with:
+          setup-terraform: true
+          setup-aws: true
+          aws-region: us-east-1
+          aws-role-to-assume: arn:aws:iam::123456789:role/github-actions
+          upload-plan-destination: aws
+          upload-plan-destination-s3-bucket: terraform-plans
+          cache-dependencies: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+### With Checkov Security Scanning
+
+```yaml
+name: Digger
+
+on:
+  pull_request:
+    branches: [main]
+  issue_comment:
+    types: [created]
+
+jobs:
+  digger:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    
+    steps:
+      - uses: actions/checkout@v4
+      
+      - uses: diggerhq/digger@latest
+        with:
+          setup-terraform: true
+          setup-checkov: true
+          checkov-version: "3.2.22"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+### Manual Mode for Specific Project
+
+```yaml
+name: Digger Manual
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: 'Command to run'
+        required: true
+        type: choice
+        options:
+          - digger plan
+          - digger apply
+      project:
+        description: 'Project name'
+        required: true
+        type: string
+
+jobs:
+  digger:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    
+    steps:
+      - uses: actions/checkout@v4
+      
+      - uses: diggerhq/digger@latest
+        with:
+          setup-terraform: true
+          mode: manual
+          command: ${{ inputs.command }}
+          project: ${{ inputs.project }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+## Required Permissions
+
+The GitHub Actions workflow requires specific permissions:
+
+```yaml
+permissions:
+  contents: read          # Read repository contents
+  pull-requests: write    # Comment on pull requests
+  id-token: write         # OIDC authentication (for AWS/GCP/Azure)
+```
+
+## Workflow Triggers
+
+Recommended triggers for Digger:
+
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    branches:
+      - main
+  issue_comment:
+    types: [created]
+  push:
+    branches:
+      - main
+```
+
+- `pull_request`: Triggers on PR events for automated plan/apply
+- `issue_comment`: Allows manual commands via PR comments
+- `push`: Handles cleanup and unlocking on merge
+
+## Environment Variables
+
+Required environment variables:
+
+```yaml
+env:
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+Optional environment variables are documented in the [Environment Variables](/configuration/environment-variables) page.

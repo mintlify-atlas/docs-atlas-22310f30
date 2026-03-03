@@ -1,0 +1,337 @@
+---
+title: run_spec Command
+description: Execute Digger run specifications provided as command-line arguments
+---
+
+## Overview
+
+The `run_spec` command executes a Digger run specification provided directly as a command-line flag. This is useful for:
+
+- Testing run specifications locally
+- Custom CI/CD integrations
+- Programmatic execution of Digger workflows
+- Debugging orchestrator configurations
+
+## Usage
+
+```bash
+digger run_spec --spec '{"vcs": {...}, "job": {...}}'
+```
+
+Source: `/home/daytona/workspace/source/cli/cmd/digger/run_spec.go:22`
+
+## Flags
+
+<ParamField path="--spec" type="string" required>
+  JSON string representing the complete run specification.
+  
+  Must be a valid JSON object containing:
+  - `vcs` - Version control system configuration
+  - `job` - Job definition and parameters
+  - `lock` - Locking configuration
+  - `reporter` - Reporting configuration
+  - `backend` - Backend API configuration
+  - `policy` - Policy enforcement configuration
+  - Additional provider configurations as needed
+</ParamField>
+
+## Environment Variables
+
+The `--spec` flag can also be set via environment variable:
+
+<ParamField path="DIGGER_SPEC" type="string">
+  Alternative to using the `--spec` flag. The command will read the spec from this environment variable if the flag is not provided.
+  
+  Note: The environment variable uses underscores (`DIGGER_SPEC`), while the flag uses hyphens (`--spec`).
+</ParamField>
+
+## Run Specification Format
+
+A run specification is a JSON object that defines all aspects of a Digger job execution:
+
+```json
+{
+  "vcs": {
+    "vcsType": "github",
+    "repoOwner": "myorg",
+    "repoName": "myrepo",
+    "actor": "username"
+  },
+  "job": {
+    "projectName": "my-project",
+    "jobType": "plan",
+    "pullRequestNumber": 42,
+    "commit": "abc123def456"
+  },
+  "lock": {
+    "type": "noop"
+  },
+  "reporter": {
+    "reporterType": "github",
+    "reportTerraformOutput": true
+  },
+  "backend": {
+    "backendHostname": "app.digger.dev",
+    "backendOrganisationName": "myorg",
+    "backendJobToken": "token123"
+  },
+  "policy": {
+    "policyType": "basic"
+  },
+  "commentUpdater": {
+    "commentUpdaterType": "basic"
+  },
+  "variables": {},
+  "jobId": "unique-job-id",
+  "commentId": "comment-123"
+}
+```
+
+### VCS Configuration
+
+<ParamField path="vcs.vcsType" type="string" required>
+  Type of version control system.
+  
+  Options: `github`, `gitlab`, `bitbucket`
+</ParamField>
+
+<ParamField path="vcs.repoOwner" type="string" required>
+  Repository owner or organization name.
+</ParamField>
+
+<ParamField path="vcs.repoName" type="string" required>
+  Repository name.
+</ParamField>
+
+<ParamField path="vcs.actor" type="string" required>
+  Username of the person/bot triggering the action.
+</ParamField>
+
+### Job Configuration
+
+<ParamField path="job.projectName" type="string" required>
+  Name of the Terraform project/workspace to execute.
+</ParamField>
+
+<ParamField path="job.jobType" type="string" required>
+  Type of Terraform operation to perform.
+  
+  Options: `plan`, `apply`, `init`, `plan-destroy`, `destroy`
+</ParamField>
+
+<ParamField path="job.pullRequestNumber" type="integer">
+  Pull request number associated with this job.
+</ParamField>
+
+<ParamField path="job.commit" type="string">
+  Specific commit SHA to checkout before running the job. If provided, Digger will:
+  1. Fetch the commit from origin
+  2. Checkout to that commit
+  3. Execute the job
+</ParamField>
+
+### Reporter Configuration
+
+<ParamField path="reporter.reporterType" type="string" required>
+  How to report job results.
+  
+  Options: `github`, `gitlab`, `bitbucket`, `stdout`
+</ParamField>
+
+<ParamField path="reporter.reportTerraformOutput" type="boolean">
+  Whether to include full Terraform output in reports.
+  
+  Default: `false`
+</ParamField>
+
+## Exit Codes
+
+| Exit Code | Condition | Description |
+|-----------|-----------|-------------|
+| 0 | Success | Run specification executed successfully |
+| 1 | Execution Error | Failed to parse spec JSON, get providers, or execute the job |
+
+Source: `/home/daytona/workspace/source/cli/cmd/digger/run_spec.go:30-48`
+
+## Behavior
+
+When executed, the `run_spec` command:
+
+1. **Parses the Spec** - Unmarshals JSON from `--spec` flag or `DIGGER_SPEC` environment variable
+2. **Initializes Providers** - Sets up all required service providers:
+   - VCS Provider (GitHub, GitLab, Bitbucket)
+   - Job Spec Provider
+   - Lock Provider
+   - Reporter Provider
+   - Backend API Provider
+   - Policy Provider
+   - Plan Storage Provider
+   - Variables Provider
+   - Comment Updater Provider
+3. **Executes the Spec** - Runs the complete workflow defined in the specification
+4. **Reports Results** - Sends status updates to the backend and VCS
+5. **Exits** - Returns appropriate exit code
+
+Source: `/home/daytona/workspace/source/cli/pkg/spec/spec.go:27-177`
+
+## Special Features
+
+### Commit Checkout
+
+If `job.commit` is specified in the spec, Digger will:
+
+1. Fetch the specific commit: `git fetch origin <commit>`
+2. Checkout to that commit: `git checkout <commit>`
+3. Execute the job at that exact code state
+
+This ensures jobs run against the correct code version.
+
+Source: `/home/daytona/workspace/source/cli/pkg/spec/spec.go:53-76`
+
+### Backend Reporting
+
+Throughout execution, the command reports job status to the backend API:
+
+- **Started** - When the job begins execution
+- **Failed** - If any error occurs during execution
+- **Completed** - When the job finishes successfully
+
+This enables the backend to track job progress and provide real-time updates.
+
+### Variables Injection
+
+The spec can include a `variables` section that gets merged into the job's environment:
+
+- `StateEnvVars` - Variables for Terraform state operations
+- `CommandEnvVars` - Variables for Terraform command execution
+- `RunEnvVars` - Variables for the overall run context
+
+Source: `/home/daytona/workspace/source/cli/pkg/spec/spec.go:128-136`
+
+## Examples
+
+### Basic Plan Execution
+
+```bash
+digger run_spec --spec '{
+  "vcs": {
+    "vcsType": "github",
+    "repoOwner": "myorg",
+    "repoName": "infrastructure",
+    "actor": "john-doe"
+  },
+  "job": {
+    "projectName": "production",
+    "jobType": "plan",
+    "pullRequestNumber": 123
+  },
+  "lock": {"type": "noop"},
+  "reporter": {
+    "reporterType": "github",
+    "reportTerraformOutput": true
+  },
+  "backend": {
+    "backendHostname": "app.digger.dev",
+    "backendOrganisationName": "myorg",
+    "backendJobToken": "'$DIGGER_TOKEN'"
+  },
+  "policy": {"policyType": "basic"},
+  "commentUpdater": {"commentUpdaterType": "basic"},
+  "variables": {},
+  "jobId": "job-123-456"
+}'
+```
+
+### Using Environment Variable
+
+```bash
+export DIGGER_SPEC='{
+  "vcs": {...},
+  "job": {...}
+}'
+
+digger run_spec
+```
+
+### With Specific Commit
+
+```bash
+digger run_spec --spec '{
+  "vcs": {...},
+  "job": {
+    "projectName": "staging",
+    "jobType": "apply",
+    "commit": "a1b2c3d4e5f6",
+    "pullRequestNumber": 42
+  },
+  "lock": {...},
+  "reporter": {...}
+}'
+```
+
+### Testing with Stdout Reporter
+
+For local testing without VCS integration:
+
+```bash
+digger run_spec --spec '{
+  "vcs": {
+    "vcsType": "github",
+    "repoOwner": "test",
+    "repoName": "test",
+    "actor": "local-user"
+  },
+  "job": {
+    "projectName": "dev",
+    "jobType": "plan"
+  },
+  "lock": {"type": "noop"},
+  "reporter": {
+    "reporterType": "stdout"
+  },
+  "policy": {"policyType": "basic"},
+  "commentUpdater": {"commentUpdaterType": "basic"},
+  "variables": {},
+  "jobId": "local-test-001"
+}'
+```
+
+## Differences from default Command
+
+The `run_spec` command differs from the `default` command in several ways:
+
+| Feature | run_spec | default |
+|---------|----------|----------|
+| Spec Source | Command-line flag `--spec` | Environment variable `DIGGER_RUN_SPEC` |
+| Pre-run Hook | Skipped | Runs lock/backend initialization |
+| Fallback Mode | None - requires spec | Falls back to CI detection if no spec |
+| Use Case | Explicit spec execution | Automatic CI workflow execution |
+
+Source: `/home/daytona/workspace/source/cli/cmd/digger/root.go:84-86`
+
+## Error Handling
+
+The command handles errors at multiple stages:
+
+1. **JSON Parsing** - Invalid spec JSON exits with code 1
+2. **Provider Initialization** - Any provider setup failure exits with code 1 and reports to backend
+3. **Job Execution** - Terraform failures or job errors exit with code 1 and update job status to "failed"
+
+All errors are logged with context and reported to the backend API if configured.
+
+## Pre-run Behavior
+
+Unlike the `default` command, `run_spec` **skips** the global pre-run initialization. This means:
+
+- No automatic lock provider setup
+- No automatic backend API client initialization
+- All configuration comes from the spec itself
+
+This makes `run_spec` more self-contained and suitable for isolated execution.
+
+Source: `/home/daytona/workspace/source/cli/cmd/digger/root.go:85-87`
+
+## Related Commands
+
+- [default](/cli/default) - Main Digger command with automatic CI detection
+- [CLI Overview](/cli/overview) - Complete CLI reference and environment variables

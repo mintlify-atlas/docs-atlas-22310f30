@@ -1,0 +1,165 @@
+---
+title: 'Locks API'
+description: 'Manage infrastructure state locks'
+---
+
+## Overview
+
+The Locks API manages Terraform state locks to prevent concurrent modifications to infrastructure. Digger uses a locking mechanism to ensure only one operation can modify a resource at a time.
+
+## Lock Model
+
+Locks in Digger are associated with:
+- A specific resource (typically a Terraform project)
+- An organization
+- A unique lock ID
+
+### Lock Structure
+
+<ResponseField name="id" type="integer">
+  Unique lock identifier
+</ResponseField>
+
+<ResponseField name="resource" type="string">
+  The resource being locked (typically project name or path)
+</ResponseField>
+
+<ResponseField name="lock_id" type="integer">
+  Identifier for the lock instance
+</ResponseField>
+
+<ResponseField name="organisation_id" type="integer">
+  Organization that owns the lock
+</ResponseField>
+
+<ResponseField name="created_at" type="string">
+  When the lock was created
+</ResponseField>
+
+<ResponseField name="updated_at" type="string">
+  When the lock was last updated
+</ResponseField>
+
+## How Locks Work
+
+When a Digger run starts:
+
+1. The system attempts to acquire a lock on the target resource
+2. If a lock already exists, the run waits or fails depending on configuration
+3. When the run completes, the lock is released
+4. The next queued operation can then acquire the lock
+
+This ensures:
+- No concurrent applies to the same infrastructure
+- State file integrity
+- Proper sequencing of infrastructure changes
+
+## Lock Endpoints
+
+Lock management is typically handled automatically by Digger during runs. Manual lock management may be available through internal endpoints.
+
+### Internal Lock Operations
+
+These operations are handled internally by the Digger system:
+
+- **Acquire Lock** - Obtained when a run starts
+- **Release Lock** - Released when a run completes or fails
+- **Check Lock Status** - Verify if a resource is locked
+- **Force Unlock** - Admin operation to remove stuck locks
+
+## Lock Conflicts
+
+If a lock conflict occurs:
+
+```json
+{
+  "error": "Resource is currently locked by another operation",
+  "lock_id": 123,
+  "locked_by": "job-456",
+  "locked_at": "2026-03-03T10:15:00Z"
+}
+```
+
+## Best Practices
+
+### Automatic Lock Management
+
+Locks are automatically managed by Digger:
+- Acquired before terraform plan/apply operations
+- Released after operations complete
+- Timeout after configured duration to prevent stuck locks
+
+### Handling Stuck Locks
+
+If a lock becomes stuck (e.g., due to a crashed job):
+
+1. Check the lock status and age
+2. Verify the associated job is not running
+3. Contact an administrator to force-unlock if necessary
+
+### Monitoring Locks
+
+Monitor locks to ensure:
+- No locks persist longer than expected
+- Lock acquisition times are reasonable
+- No frequent lock conflicts indicating configuration issues
+
+## Lock Lifecycle
+
+```mermaid
+graph TD
+    A[Run Initiated] --> B[Attempt Lock Acquisition]
+    B --> C{Lock Available?}
+    C -->|Yes| D[Acquire Lock]
+    C -->|No| E[Wait/Fail]
+    D --> F[Execute Operation]
+    F --> G[Release Lock]
+    E --> B
+```
+
+## Database Schema
+
+Locks are stored in the `digger_locks` table:
+
+```sql
+CREATE TABLE digger_locks (
+  id SERIAL PRIMARY KEY,
+  resource VARCHAR(255) NOT NULL,
+  lock_id INTEGER NOT NULL,
+  organisation_id INTEGER NOT NULL,
+  created_at TIMESTAMP,
+  updated_at TIMESTAMP,
+  deleted_at TIMESTAMP,
+  INDEX idx_digger_locked_resource (resource),
+  INDEX idx_digger_lock_id (lock_id, organisation_id)
+);
+```
+
+## Troubleshooting
+
+### Lock Not Released
+
+If a lock is not released after a job completes:
+
+1. Check job logs for errors during cleanup
+2. Verify the job reached a terminal state
+3. Check database for orphaned lock records
+4. Contact support for manual intervention
+
+### Lock Acquisition Timeout
+
+If lock acquisition times out:
+
+1. Check for long-running operations
+2. Verify no jobs are stuck in running state
+3. Review concurrent operation limits
+4. Consider increasing timeout values
+
+### Multiple Lock Conflicts
+
+Frequent lock conflicts may indicate:
+
+- Too many concurrent operations on the same resource
+- Project configuration issues
+- Need to split projects into smaller units
+- Insufficient run sequencing

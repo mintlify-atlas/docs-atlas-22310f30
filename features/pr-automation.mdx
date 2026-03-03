@@ -1,0 +1,228 @@
+---
+title: PR automation
+description: Automate Terraform plan and apply operations directly from pull request comments
+---
+
+Digger's PR automation enables you to run Terraform operations directly from pull request comments, bringing infrastructure changes into your standard code review workflow.
+
+## How it works
+
+When you create or update a pull request, Digger automatically:
+
+1. **Detects changes** - Analyzes which Terraform projects are affected
+2. **Runs plan** - Executes `terraform plan` and posts results as a comment
+3. **Awaits approval** - Waits for authorized users to approve via comments
+4. **Applies changes** - Runs `terraform apply` when triggered by comment
+
+<Note>
+Digger processes PR events through its orchestrator backend, which triggers CI jobs with the appropriate commands.
+</Note>
+
+## Comment commands
+
+Control Digger through PR comments using these commands:
+
+| Command | Description |
+|---------|-------------|
+| `digger plan` | Run terraform plan for all affected projects |
+| `digger apply` | Run terraform apply for all affected projects |
+| `digger plan <project>` | Run plan for a specific project |
+| `digger apply <project>` | Run apply for a specific project |
+| `digger unlock` | Release PR-level locks |
+| `digger lock` | Acquire PR-level locks |
+
+<Tabs>
+  <Tab title="Basic usage">
+    ```bash
+    # Run plan for all projects
+    digger plan
+    
+    # Apply specific project
+    digger apply prod-vpc
+    ```
+  </Tab>
+  <Tab title="With flags">
+    ```bash
+    # Plan with additional Terraform flags
+    digger plan -- -target=aws_instance.example
+    
+    # Apply with auto-approve
+    digger apply -- -auto-approve
+    ```
+  </Tab>
+</Tabs>
+
+## Reporter strategies
+
+Digger supports multiple reporting strategies for posting comments:
+
+### Multiple comments strategy
+
+Posts a new comment for each operation (default behavior).
+
+```yaml
+# Set via environment variable
+REPORTING_STRATEGY=multiple_comments
+```
+
+### Comments per run strategy
+
+Groups all output from a single run into one comment.
+
+```yaml
+# Enable in workflow
+REPORTING_STRATEGY=comments_per_run
+# or
+ACCUMULATE_PLANS=true
+```
+
+### Latest run comment strategy
+
+Updates a single comment with the latest run results.
+
+```yaml
+REPORTING_STRATEGY=latest_run_comment
+```
+
+<Info>
+The reporting strategy is configured in your GitHub Actions workflow via environment variables.
+</Info>
+
+## CI service integration
+
+Digger integrates with your CI service through the `CiReporter` interface:
+
+```go
+// From libs/comment_utils/reporting/reporting.go
+type CiReporter struct {
+    CiService         ci.PullRequestService
+    PrNumber          int
+    IsSupportMarkdown bool
+    ReportStrategy    ReportStrategy
+}
+
+func (ciReporter CiReporter) Report(report string, reportFormatting func(report string) string) (string, string, error) {
+    commentId, commentUrl, err := ciReporter.ReportStrategy.Report(
+        ciReporter.CiService, 
+        ciReporter.PrNumber, 
+        report, 
+        reportFormatting, 
+        ciReporter.SupportsMarkdown()
+    )
+    return commentId, commentUrl, err
+}
+```
+
+## Supported platforms
+
+<CardGroup cols={2}>
+  <Card title="GitHub" icon="github">
+    Full support with markdown formatting, collapsible sections, and reaction-based approvals
+  </Card>
+  <Card title="GitLab" icon="gitlab">
+    Support via GitLab CI with markdown formatting
+  </Card>
+  <Card title="Bitbucket" icon="bitbucket">
+    Support via Bitbucket Pipelines (limited markdown)
+  </Card>
+  <Card title="Azure DevOps" icon="microsoft">
+    Support via Azure Pipelines
+  </Card>
+</CardGroup>
+
+## Workflow modes
+
+### Apply before merge
+
+Run `terraform apply` before merging the PR (traditional approach).
+
+```yaml
+# digger.yml
+apply_before_merge: true
+```
+
+**Pros:**
+- See exact changes before merging
+- Easy to revert by closing PR
+
+**Cons:**
+- Infrastructure can drift from code if PR isn't merged
+- Requires manual cleanup if PR is abandoned
+
+### Apply after merge
+
+Run `terraform apply` automatically after PR is merged.
+
+```yaml
+# digger.yml
+apply_before_merge: false
+on_commit_to_default:
+  - projects:
+      - "*"
+```
+
+**Pros:**
+- Infrastructure always matches merged code
+- No abandoned infrastructure
+
+**Cons:**
+- Can't preview exact apply results before merge
+- Harder to revert (requires new PR)
+
+See the [apply on merge guide](/guides/apply-on-merge) for detailed setup.
+
+## Plan formatting
+
+Digger formats plan output for readability in PR comments:
+
+- **Collapsible sections** - Large plans are collapsed by default
+- **Syntax highlighting** - Terraform output is highlighted
+- **Resource counts** - Shows add/change/destroy counts
+- **Filtered output** - Sensitive values are redacted
+
+<Warning>
+Plan output may contain sensitive information. Use [masking](/guides/masking-sensitive-values) to protect secrets.
+</Warning>
+
+## Event processing
+
+When a PR event occurs:
+
+1. **Webhook received** - GitHub/GitLab sends event to orchestrator
+2. **Event parsed** - Orchestrator extracts PR number, comment, user
+3. **Job created** - Orchestrator creates job specification
+4. **CI triggered** - Workflow dispatch triggers your CI
+5. **Spec passed** - Job spec passed as `DIGGER_RUN_SPEC` environment variable
+6. **CLI executes** - Digger CLI runs based on spec
+7. **Results reported** - Output posted as PR comment
+
+## Noise reduction
+
+Reduce unnecessary comments:
+
+```yaml
+# digger.yml
+projects:
+  - name: prod
+    collapse_summary: true  # Collapse plan output
+    suppress_pr_comment_on_no_changes: true  # Skip comment if no changes
+```
+
+See [noise reduction guide](/guides/noise-reduction) for more options.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Configure workflows" icon="gear" href="/concepts/workflows">
+    Customize plan and apply workflows
+  </Card>
+  <Card title="Setup RBAC" icon="shield" href="/features/rbac">
+    Control who can run apply
+  </Card>
+  <Card title="Enable locking" icon="lock" href="/features/locking">
+    Prevent concurrent modifications
+  </Card>
+  <Card title="Add policies" icon="file-contract" href="/features/opa-policies">
+    Enforce OPA policies
+  </Card>
+</CardGroup>

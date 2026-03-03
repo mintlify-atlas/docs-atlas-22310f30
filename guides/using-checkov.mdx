@@ -1,0 +1,474 @@
+---
+title: "Integrate Checkov Static Analysis"
+description: "Add policy-as-code security scanning to your Terraform workflows with Checkov"
+---
+
+Checkov is a static code analysis tool for infrastructure as code (IaC) that scans for security and compliance issues. It checks your Terraform configurations against hundreds of built-in policies covering AWS, Azure, GCP, and other providers.
+
+## What Checkov Scans For
+
+Checkov detects:
+
+- **Security misconfigurations** - Unencrypted resources, public access, insecure protocols
+- **Compliance violations** - CIS benchmarks, PCI-DSS, HIPAA, SOC2
+- **Best practices** - Resource naming, tagging, lifecycle policies
+- **Secrets exposure** - Hardcoded credentials, API keys in code
+- **Network security** - Open security groups, unrestricted ingress/egress
+
+<Steps>
+
+<Step title="Install Checkov in your CI environment">
+
+**GitHub Actions using setup-checkov action:**
+
+```yaml
+name: Digger with Checkov
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  digger:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Setup Checkov
+        uses: bridgecrewio/checkov-action@master
+        # This only installs, doesn't run yet
+        with:
+          skip_check: true
+      
+      - name: Run Digger
+        uses: diggerhq/digger@latest
+        with:
+          digger-token: ${{ secrets.DIGGER_TOKEN }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+**GitHub Actions using Digger's action inputs:**
+
+```yaml
+- name: Run Digger
+  uses: diggerhq/digger@latest
+  with:
+    digger-token: ${{ secrets.DIGGER_TOKEN }}
+    setup-checkov: true
+    checkov-version: "2.3.187"  # Optional, specify version
+  env:
+    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+**Manual installation:**
+
+```yaml
+steps:
+  - uses: actions/checkout@v4
+  
+  - name: Install Checkov
+    run: pip3 install -U checkov==2.3.187
+  
+  - name: Run Digger
+    uses: diggerhq/digger@latest
+```
+
+Checkov will be available in the Digger workflow steps.
+</Step>
+
+<Step title="Configure Checkov in digger.yml">
+
+Add Checkov as a custom step in your workflow:
+
+```yaml
+projects:
+  - name: production
+    dir: ./prod
+    workflow: with-checkov
+  
+  - name: development
+    dir: ./dev
+    workflow: with-checkov
+
+workflows:
+  with-checkov:
+    plan:
+      steps:
+        - init
+        - run: checkov -d . --framework terraform
+        - plan
+```
+
+This runs Checkov:
+- **After** Terraform initialization (providers are downloaded)
+- **Before** Terraform plan (catch issues early)
+- **On the current directory** (`-d .`)
+- **For Terraform only** (`--framework terraform`)
+</Step>
+
+<Step title="Test the integration">
+
+Create a PR with an intentionally insecure resource:
+
+```hcl
+# prod/main.tf
+resource "aws_s3_bucket" "test" {
+  bucket = "my-test-bucket"
+  # Missing encryption, versioning, access logging
+}
+
+resource "aws_security_group" "test" {
+  name        = "test-sg"
+  description = "Test security group"
+
+  ingress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]  # Public access
+  }
+}
+```
+
+Checkov will report violations:
+```
+Check: CKV_AWS_18: "Ensure the S3 bucket has access logging enabled"
+Check: CKV_AWS_19: "Ensure the S3 bucket has server-side encryption enabled"
+Check: CKV_AWS_21: "Ensure the S3 bucket has versioning enabled"
+Check: CKV_AWS_277: "Ensure security groups do not allow ingress from 0.0.0.0/0 to all ports"
+```
+</Step>
+
+<Step title="Review results in PR comments">
+
+By default, Checkov output goes to the workflow logs. To show results in PR comments, write to `$DIGGER_OUT`:
+
+```yaml
+workflows:
+  with-checkov:
+    plan:
+      steps:
+        - init
+        - run: checkov -d . --framework terraform --compact | tee -a $DIGGER_OUT
+        - plan
+```
+
+The `--compact` flag provides a summary. Use `--output cli` for detailed findings.
+</Step>
+
+</Steps>
+
+## Configuration Options
+
+### Output Formats
+
+Checkov supports multiple output formats:
+
+```yaml
+# Compact summary
+- run: checkov -d . --framework terraform --compact
+
+# Detailed CLI output
+- run: checkov -d . --framework terraform --output cli
+
+# JSON for parsing
+- run: checkov -d . --framework terraform --output json
+
+# JUnit XML for CI integration
+- run: checkov -d . --framework terraform --output junitxml
+
+# SARIF for GitHub Code Scanning
+- run: checkov -d . --framework terraform --output sarif
+```
+
+### Skip Specific Checks
+
+Skip checks that don't apply to your environment:
+
+```yaml
+- run: |
+    checkov -d . --framework terraform \
+      --skip-check CKV_AWS_18 \
+      --skip-check CKV_AWS_19
+```
+
+Or use a configuration file:
+
+```yaml
+# .checkov.yml
+skip-check:
+  - CKV_AWS_18  # S3 access logging (using CloudTrail instead)
+  - CKV_AWS_21  # S3 versioning (not needed for temp buckets)
+```
+
+```yaml
+- run: checkov -d . --framework terraform --config-file .checkov.yml
+```
+
+### Run Only Specific Checks
+
+```yaml
+- run: |
+    checkov -d . --framework terraform \
+      --check CKV_AWS_19,CKV_AWS_20,CKV_AWS_145
+```
+
+### Filter by Severity
+
+```yaml
+# Only critical and high severity
+- run: checkov -d . --framework terraform --compact --check-severity CRITICAL,HIGH
+```
+
+## Inline Suppressions
+
+Suppress specific checks in Terraform code:
+
+```hcl
+# Suppress single check
+resource "aws_s3_bucket" "logs" {
+  # checkov:skip=CKV_AWS_18:"Using CloudTrail for logging instead"
+  bucket = "my-logs-bucket"
+}
+
+# Suppress multiple checks
+resource "aws_security_group" "admin" {
+  # checkov:skip=CKV_AWS_277:"Admin access requires wide ingress"
+  # checkov:skip=CKV_AWS_24:"Port 22 needed for emergency access"
+  
+  name = "admin-access"
+  
+  ingress {
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+```
+
+## Advanced Workflows
+
+### Non-Blocking Checks
+
+Run Checkov but don't fail the build:
+
+```yaml
+workflows:
+  with-warnings:
+    plan:
+      steps:
+        - init
+        - run: checkov -d . --framework terraform --compact | tee -a $DIGGER_OUT || true
+        - plan
+```
+
+The `|| true` prevents workflow failure on Checkov violations.
+
+### Fail on High Severity Only
+
+```yaml
+workflows:
+  severity-based:
+    plan:
+      steps:
+        - init
+        - run: |
+            # Run Checkov and capture exit code
+            checkov -d . --framework terraform \
+              --check-severity CRITICAL,HIGH \
+              --compact | tee -a $DIGGER_OUT
+            CHECKOV_EXIT=$?
+            
+            # Show all findings but only fail on high severity
+            checkov -d . --framework terraform --compact --soft-fail || true
+            
+            # Exit with original high-severity result
+            exit $CHECKOV_EXIT
+        - plan
+```
+
+### Separate Checks for Different Projects
+
+```yaml
+projects:
+  - name: production
+    dir: ./prod
+    workflow: strict-checks
+  
+  - name: development
+    dir: ./dev
+    workflow: relaxed-checks
+
+workflows:
+  strict-checks:
+    plan:
+      steps:
+        - init
+        - run: checkov -d . --framework terraform --compact
+        - plan
+  
+  relaxed-checks:
+    plan:
+      steps:
+        - init
+        - run: checkov -d . --framework terraform --compact --soft-fail | tee -a $DIGGER_OUT || true
+        - plan
+```
+
+### Combine with Other Security Tools
+
+```yaml
+workflows:
+  security-suite:
+    plan:
+      steps:
+        - init
+        - run: echo "## Security Scan Results" >> $DIGGER_OUT
+        - run: echo "### Checkov (Policy)" >> $DIGGER_OUT
+        - run: checkov -d . --framework terraform --compact | tee -a $DIGGER_OUT
+        - run: echo "### tfsec (Static Analysis)" >> $DIGGER_OUT
+        - run: tfsec . --format=lovely | tee -a $DIGGER_OUT
+        - run: echo "### Trivy (Vulnerabilities)" >> $DIGGER_OUT
+        - run: trivy config . | tee -a $DIGGER_OUT
+        - plan
+```
+
+## Compliance Frameworks
+
+Scan against specific compliance standards:
+
+```yaml
+# CIS AWS Foundations Benchmark
+- run: checkov -d . --framework terraform --check CIS_AWS
+
+# PCI-DSS
+- run: checkov -d . --framework terraform --check PCI_DSS_V321
+
+# HIPAA
+- run: checkov -d . --framework terraform --check HIPAA
+
+# SOC2
+- run: checkov -d . --framework terraform --check SOC2
+
+# Multiple frameworks
+- run: checkov -d . --framework terraform --check CIS_AWS,PCI_DSS_V321,HIPAA
+```
+
+## Custom Policies
+
+Create custom checks using Python:
+
+```python
+# .checkov/MyCustomCheck.py
+from checkov.terraform.checks.resource.base_resource_check import BaseResourceCheck
+from checkov.common.models.enums import CheckResult, CheckCategories
+
+class S3BucketNamePrefix(BaseResourceCheck):
+    def __init__(self):
+        name = "Ensure S3 bucket has company prefix"
+        id = "CKV_AWS_CUSTOM_1"
+        supported_resources = ['aws_s3_bucket']
+        categories = [CheckCategories.CONVENTION]
+        super().__init__(name=name, id=id, categories=categories, supported_resources=supported_resources)
+
+    def scan_resource_conf(self, conf):
+        bucket = conf.get('bucket', [''])[0]
+        if bucket.startswith('mycompany-'):
+            return CheckResult.PASSED
+        return CheckResult.FAILED
+
+check = S3BucketNamePrefix()
+```
+
+```yaml
+- run: checkov -d . --framework terraform --external-checks-dir .checkov/
+```
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Checkov command not found">
+    **Solutions:**
+    - Ensure Checkov is installed before Digger runs
+    - Use `setup-checkov: true` in Digger action inputs
+    - Or install manually: `pip3 install -U checkov`
+    - Verify with `checkov --version` in a test step
+  </Accordion>
+
+  <Accordion title="Too many violations, workflow always fails">
+    **Solutions:**
+    
+    **Option 1: Start with soft-fail**
+    ```yaml
+    - run: checkov -d . --framework terraform --soft-fail | tee -a $DIGGER_OUT || true
+    ```
+    
+    **Option 2: Fix incrementally**
+    ```yaml
+    # Create .checkov.baseline - ignore existing issues
+    - run: checkov -d . --framework terraform --create-baseline
+    
+    # Only fail on new violations
+    - run: checkov -d . --framework terraform --baseline .checkov.baseline
+    ```
+    
+    **Option 3: Prioritize by severity**
+    ```yaml
+    - run: checkov -d . --framework terraform --check-severity CRITICAL,HIGH
+    ```
+  </Accordion>
+
+  <Accordion title="Checkov fails on Terraform 1.x syntax">
+    **Solution:**
+    Update Checkov to the latest version:
+    ```yaml
+    setup-checkov: true
+    checkov-version: latest
+    ```
+    
+    Or specify a recent version:
+    ```yaml
+    checkov-version: "2.3.187"
+    ```
+  </Accordion>
+
+  <Accordion title="Some checks don't apply to my setup">
+    **Solution:**
+    Create a `.checkov.yml` configuration:
+    ```yaml
+    skip-check:
+      - CKV_AWS_18  # Reason: Using CloudTrail instead of S3 logging
+      - CKV_AWS_21  # Reason: Versioning not needed for temp buckets
+    ```
+    
+    Or suppress inline in Terraform:
+    ```hcl
+    # checkov:skip=CKV_AWS_18:"Using CloudTrail for logging"
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Best Practices
+
+1. **Start with warnings** - Use `--soft-fail` initially to understand violations
+2. **Fix incrementally** - Use baseline files to prevent new violations
+3. **Document suppressions** - Always include reasons for skipped checks
+4. **Run early in workflow** - Catch issues before Terraform plan
+5. **Customize for environments** - Strict checks in prod, relaxed in dev
+6. **Combine tools** - Use Checkov with tfsec, Trivy for comprehensive coverage
+7. **Regular updates** - Keep Checkov updated for new checks and frameworks
+
+## Related Resources
+
+- [Custom Commands](/guides/custom-commands) - Learn more about workflow customization
+- [Checkov Documentation](https://www.checkov.io/documentation.html) - Official Checkov docs
+- [Checkov GitHub](https://github.com/bridgecrewio/checkov) - Source code and check list
+- [CIS Benchmarks](https://www.cisecurity.org/cis-benchmarks/) - Compliance frameworks

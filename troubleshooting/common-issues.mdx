@@ -1,0 +1,414 @@
+---
+title: "Common Issues and Solutions"
+description: "Frequently encountered issues when using Digger and their solutions"
+---
+
+This page covers the most common issues you might encounter when using Digger and how to resolve them.
+
+## Configuration Issues
+
+<Accordion title="Failed to read Digger config">
+  **Error Code:** Exit code 1
+  
+  **Error Message:**
+  ```
+  Failed to read digger digger_config
+  ```
+  
+  **Cause:**
+  - Missing or incorrectly formatted `digger.yml` file
+  - Invalid YAML syntax in configuration
+  - Configuration file not in the expected location
+  
+  **Solution:**
+  1. Verify `digger.yml` exists in your repository root
+  2. Validate YAML syntax using a YAML validator
+  3. Check for proper indentation and structure
+  4. Ensure all required fields are present
+  
+  **Example of valid configuration:**
+  ```yaml
+  projects:
+    - name: production
+      dir: terraform/prod
+      workflow: default
+  ```
+</Accordion>
+
+<Accordion title="Invalid request body">
+  **HTTP Status:** 400 Bad Request
+  
+  **Error Message:**
+  ```json
+  {"error": "Invalid request body"}
+  ```
+  
+  **Cause:**
+  - Malformed JSON in API request
+  - Missing required fields
+  - Incorrect content type header
+  
+  **Solution:**
+  1. Ensure `Content-Type: application/json` header is set
+  2. Validate JSON syntax before sending
+  3. Check API documentation for required fields
+  4. Use proper JSON encoding for special characters
+</Accordion>
+
+## Lock and State Management
+
+<Accordion title="Lock conflict errors">
+  **HTTP Status:** 409 Conflict
+  
+  **Error Message:**
+  ```json
+  {"error": "Lock conflict"}
+  ```
+  
+  **Cause:**
+  - Another process holds the state lock
+  - Previous run failed without releasing lock
+  - Lock ID mismatch during unlock operation
+  
+  **Solution:**
+  1. Wait for the current operation to complete
+  2. Check if any CI/CD jobs are running
+  3. If stuck, manually unlock using:
+     ```bash
+     terraform force-unlock <LOCK_ID>
+     ```
+  4. For Digger units:
+     ```bash
+     taco unit unlock <unit-id> <lock-id>
+     ```
+  
+  **Prevention:**
+  - Always ensure operations complete successfully
+  - Use proper error handling in automation
+  - Monitor long-running operations
+</Accordion>
+
+<Accordion title="State store not initialized">
+  **HTTP Status:** 500 Internal Server Error
+  
+  **Error Message:**
+  ```json
+  {"error": "State store not initialized"}
+  ```
+  
+  **Cause:**
+  - S3 backend not properly configured
+  - Missing environment variables for storage
+  - Storage backend initialization failed
+  
+  **Solution:**
+  1. Verify storage configuration:
+     ```bash
+     # For S3
+     export OPENTACO_S3_BUCKET="your-bucket"
+     export OPENTACO_S3_REGION="us-east-1"
+     export OPENTACO_S3_PREFIX="opentaco/"
+     ```
+  2. Check AWS credentials are properly set
+  3. Ensure the bucket exists and is accessible
+  4. Review service logs for initialization errors
+</Accordion>
+
+<Accordion title="Unit not found">
+  **HTTP Status:** 404 Not Found
+  
+  **Error Message:**
+  ```json
+  {"error": "Unit not found"}
+  ```
+  
+  **Cause:**
+  - Unit ID doesn't exist
+  - Typo in unit identifier
+  - Unit was deleted
+  
+  **Solution:**
+  1. List available units:
+     ```bash
+     taco unit ls
+     ```
+  2. Verify the unit ID is correct
+  3. Check if you're using the right environment/backend
+  4. Create the unit if it doesn't exist:
+     ```bash
+     taco unit create <unit-id>
+     ```
+</Accordion>
+
+## Authentication and Authorization
+
+<Accordion title="Organization context missing">
+  **HTTP Status:** 500 Internal Server Error
+  
+  **Error Message:**
+  ```json
+  {"error": "Organization context missing"}
+  ```
+  
+  **Cause:**
+  - Missing organization ID in request
+  - Authentication token doesn't include org context
+  - Middleware configuration issue
+  
+  **Solution:**
+  1. Ensure you're authenticated:
+     ```bash
+     taco login
+     ```
+  2. Verify your token includes organization claims:
+     ```bash
+     taco whoami
+     ```
+  3. If using API directly, include org context in headers
+</Accordion>
+
+<Accordion title="Forbidden errors">
+  **HTTP Status:** 403 Forbidden
+  
+  **Error Message:**
+  ```json
+  {"error": "Forbidden"}
+  ```
+  
+  **Cause:**
+  - Insufficient permissions for the operation
+  - RBAC policy denying access
+  - Token expired or invalid
+  
+  **Solution:**
+  1. Check your user permissions
+  2. Verify RBAC policies allow the operation
+  3. Refresh authentication token:
+     ```bash
+     taco logout
+     taco login
+     ```
+  4. Contact your organization administrator for access
+</Accordion>
+
+## Storage and Versioning
+
+<Accordion title="Failed to upload unit">
+  **HTTP Status:** 500 Internal Server Error
+  
+  **Error Message:**
+  ```json
+  {"error": "Failed to upload unit"}
+  ```
+  
+  **Cause:**
+  - Storage backend write failure
+  - Network connectivity issues
+  - File size exceeds limits
+  - Lock conflict during upload
+  
+  **Solution:**
+  1. Check network connectivity to storage backend
+  2. Verify storage credentials are valid
+  3. Ensure state file size is reasonable (< 10MB recommended)
+  4. Retry the operation
+  5. If using `--if-locked-by`, ensure lock ID is correct
+</Accordion>
+
+<Accordion title="Failed to list versions">
+  **HTTP Status:** 500 Internal Server Error
+  
+  **Error Message:**
+  ```json
+  {"error": "Failed to list versions"}
+  ```
+  
+  **Cause:**
+  - Storage backend query failure
+  - Missing S3 list permissions
+  - Corrupted version metadata
+  
+  **Solution:**
+  1. Verify storage backend permissions
+  2. For S3, ensure IAM policy includes:
+     ```json
+     {
+       "Effect": "Allow",
+       "Action": [
+         "s3:ListBucket",
+         "s3:GetObject"
+       ],
+       "Resource": [
+         "arn:aws:s3:::bucket-name",
+         "arn:aws:s3:::bucket-name/*"
+       ]
+     }
+     ```
+  3. Check service logs for detailed error information
+</Accordion>
+
+## CI/CD Integration
+
+<Accordion title="Failed to process GitHub event">
+  **Error Code:** Exit code 6
+  
+  **Error Message:**
+  ```
+  Failed to process CI event
+  ```
+  
+  **Cause:**
+  - Unsupported GitHub event type
+  - Malformed webhook payload
+  - Missing required event data
+  
+  **Solution:**
+  1. Check supported event types (push, pull_request, issue_comment)
+  2. Verify webhook is configured correctly
+  3. Review GitHub Actions logs for payload details
+  4. Ensure GITHUB_TOKEN has required permissions
+</Accordion>
+
+<Accordion title="Failed to convert event to command">
+  **Error Code:** Exit code 7
+  
+  **Error Message:**
+  ```
+  Failed to convert GitHub event to commands
+  ```
+  
+  **Cause:**
+  - Event doesn't map to any Digger command
+  - Missing project configuration
+  - Invalid comment command syntax
+  
+  **Solution:**
+  1. Verify comment commands follow proper format:
+     - `digger plan`
+     - `digger apply`
+     - `digger unlock`
+  2. Check project configuration in `digger.yml`
+  3. Ensure event context is complete
+</Accordion>
+
+<Accordion title="No CI detected">
+  **Error Code:** Exit code 10
+  
+  **Error Message:**
+  ```
+  No CI detected
+  ```
+  
+  **Cause:**
+  - Running in non-CI environment
+  - Missing CI environment variables
+  - Unsupported CI platform
+  
+  **Solution:**
+  1. Supported CI platforms:
+     - GitHub Actions (`GITHUB_ACTIONS=true`)
+     - GitLab CI (`GITLAB_CI=true`)
+     - Bitbucket (`BITBUCKET_BUILD_NUMBER`)
+     - Azure Pipelines (`AZURE_CI=true`)
+  2. For local development, use manual mode:
+     ```bash
+     digger run-spec --spec spec.json
+     ```
+  3. Set appropriate environment variables for your CI platform
+</Accordion>
+
+## Terraform Execution
+
+<Accordion title="Failed to run commands">
+  **Error Code:** Exit code 8
+  
+  **Error Message:**
+  ```
+  Failed to execute command
+  ```
+  
+  **Cause:**
+  - Terraform binary not found
+  - Terraform execution error
+  - Invalid Terraform configuration
+  - Missing required variables
+  
+  **Solution:**
+  1. Verify Terraform is installed:
+     ```bash
+     terraform version
+     ```
+  2. Check Terraform configuration is valid:
+     ```bash
+     terraform validate
+     ```
+  3. Ensure all required variables are set
+  4. Review Terraform error output in logs
+  5. Check working directory permissions
+</Accordion>
+
+## Telemetry and Logging
+
+<Accordion title="Analytics connection failures">
+  **Warning Message:**
+  ```
+  Error received while sending telemetry
+  ```
+  
+  **Cause:**
+  - Firewall blocking analytics.digger.dev
+  - Network connectivity issues
+  - Proxy configuration required
+  
+  **Solution:**
+  1. Whitelist `analytics.digger.dev` in your firewall
+  2. Configure proxy if required
+  3. Disable telemetry if needed:
+     ```yaml
+     # digger.yml
+     telemetry: false
+     ```
+     Or set environment variable:
+     ```bash
+     export TELEMETRY=false
+     ```
+  
+  **Note:** Telemetry failures are non-critical and won't affect Digger functionality.
+</Accordion>
+
+## Best Practices for Troubleshooting
+
+1. **Enable Debug Logging**
+   ```bash
+   export LOG_LEVEL=debug
+   ```
+
+2. **Check Service Health**
+   ```bash
+   curl http://localhost:8080/healthz
+   curl http://localhost:8080/readyz
+   ```
+
+3. **Review Complete Logs**
+   - Check CI/CD job logs
+   - Review service logs
+   - Look for stack traces
+
+4. **Verify Configuration**
+   - Validate YAML syntax
+   - Check environment variables
+   - Review storage backend settings
+
+5. **Test Connectivity**
+   - Ensure network access to storage backend
+   - Verify API endpoint accessibility
+   - Check authentication tokens
+
+## Getting Help
+
+If you continue experiencing issues:
+
+1. Check the [Debugging Guide](/troubleshooting/debugging) for advanced troubleshooting
+2. Review [GitHub Action Errors](/troubleshooting/action-errors) for CI-specific issues
+3. Search [GitHub Issues](https://github.com/diggerhq/digger/issues)
+4. Join the [Digger Community](https://discord.gg/digger) for support

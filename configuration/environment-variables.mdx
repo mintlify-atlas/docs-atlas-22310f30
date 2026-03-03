@@ -1,0 +1,399 @@
+---
+title: "Environment Variables"
+description: "Complete reference for all environment variables used by Digger"
+---
+
+Digger uses environment variables for configuration, authentication, and runtime behavior. This page documents all available environment variables.
+
+## GitHub Integration
+
+<ParamField path="GITHUB_TOKEN" type="string" required>
+  GitHub token for API access and authentication.
+</ParamField>
+
+<ParamField path="GITHUB_CONTEXT" type="string">
+  GitHub Actions context JSON (automatically set by GitHub Actions).
+</ParamField>
+
+<ParamField path="GITHUB_ACTOR" type="string">
+  GitHub username of the user who triggered the workflow.
+</ParamField>
+
+<ParamField path="GITHUB_REPOSITORY" type="string">
+  Repository name in format `owner/repo`.
+</ParamField>
+
+<ParamField path="GITHUB_RUN_ID" type="string">
+  Unique identifier for the workflow run.
+</ParamField>
+
+<ParamField path="DIGGER_GITHUB_TOKEN" type="string">
+  Alternative GitHub token for Digger-specific operations.
+</ParamField>
+
+## Digger Backend Configuration
+
+<ParamField path="DIGGER_HOSTNAME" type="string" default="https://cloud.digger.dev">
+  Digger backend API hostname.
+</ParamField>
+
+<ParamField path="DIGGER_TOKEN" type="string">
+  Authentication token for Digger backend.
+</ParamField>
+
+<ParamField path="DIGGER_ORGANISATION" type="string">
+  Organization name in Digger backend.
+</ParamField>
+
+<ParamField path="DIGGER_PRIVATE_KEY" type="string">
+  Private key for Digger team/enterprise features.
+</ParamField>
+
+<ParamField path="NO_BACKEND" type="boolean" default="false">
+  Run Digger in CLI-only mode without backend. Set to `true` to disable backend integration.
+</ParamField>
+
+## Configuration Files
+
+<ParamField path="DIGGER_FILENAME" type="string">
+  Custom name for Digger configuration file (instead of `digger.yml`).
+  
+  ```bash
+  export DIGGER_FILENAME=custom-config.yml
+  ```
+</ParamField>
+
+<ParamField path="DIGGER_GENERATE_PROJECT" type="string">
+  Internal flag set during project generation. Do not set manually.
+</ParamField>
+
+## Execution Mode
+
+<ParamField path="INPUT_DIGGER_MODE" type="string">
+  Execution mode: `manual`, `drift-detection`, or empty for normal operation.
+</ParamField>
+
+<ParamField path="INPUT_DIGGER_COMMAND" type="string">
+  Command to run in manual mode: `digger plan` or `digger apply`.
+</ParamField>
+
+<ParamField path="INPUT_DIGGER_PROJECT" type="string">
+  Specific project name to run in manual mode.
+</ParamField>
+
+<ParamField path="INPUT_DIGGER_BLOCK_FILTERS" type="string">
+  Filter projects by block name.
+</ParamField>
+
+<ParamField path="DIGGER_RUN_SPEC" type="string">
+  JSON specification for orchestrated runs (used by Digger backend).
+</ParamField>
+
+## Logging
+
+<ParamField path="DIGGER_LOG_LEVEL" type="string" default="INFO">
+  Log verbosity level. Options: `DEBUG`, `INFO`, `WARN`, `ERROR`.
+  
+  ```yaml
+  env:
+    DIGGER_LOG_LEVEL: DEBUG
+  ```
+</ParamField>
+
+<ParamField path="DIGGER_OUT" type="string">
+  Path to Digger output log file. If not set, defaults to `$RUNNER_TEMP/digger-out.log`.
+</ParamField>
+
+## Plan Storage
+
+<ParamField path="PLAN_UPLOAD_DESTINATION" type="string">
+  Where to store Terraform plans. Options: `aws`, `gcp`, `azure`, `github`.
+</ParamField>
+
+### AWS S3 Storage
+
+<ParamField path="AWS_S3_BUCKET" type="string">
+  S3 bucket name for storing Terraform plans.
+</ParamField>
+
+<ParamField path="PLAN_UPLOAD_S3_ENCRYPTION_ENABLED" type="boolean" default="false">
+  Enable server-side encryption for S3 plan storage.
+</ParamField>
+
+<ParamField path="PLAN_UPLOAD_S3_ENCRYPTION_TYPE" type="string" default="AES256">
+  S3 encryption type: `AES256` or `KMS`.
+</ParamField>
+
+<ParamField path="PLAN_UPLOAD_S3_ENCRYPTION_KMS_ID" type="string">
+  KMS key ID when using KMS encryption.
+</ParamField>
+
+### GCP Cloud Storage
+
+<ParamField path="GOOGLE_STORAGE_PLAN_ARTEFACT_BUCKET" type="string">
+  GCP bucket name for storing Terraform plans.
+</ParamField>
+
+<ParamField path="GOOGLE_STORAGE_LOCK_BUCKET" type="string">
+  GCP bucket name for Terraform state locking.
+</ParamField>
+
+### Azure Blob Storage
+
+<ParamField path="PLAN_UPLOAD_AZURE_STORAGE_CONTAINER_NAME" type="string">
+  Azure storage container name for Terraform plans.
+</ParamField>
+
+<ParamField path="PLAN_UPLOAD_AZURE_STORAGE_ACCOUNT_NAME" type="string">
+  Azure storage account name.
+</ParamField>
+
+### GitHub Artifacts
+
+<ParamField path="ACTIONS_RUNTIME_TOKEN" type="string">
+  GitHub Actions runtime token (automatically set by GitHub Actions).
+</ParamField>
+
+<ParamField path="ACTIONS_RUNTIME_URL" type="string">
+  GitHub Actions runtime URL (automatically set by GitHub Actions).
+</ParamField>
+
+<ParamField path="ACTIONS_CACHE_URL" type="string">
+  GitHub Actions cache URL (automatically set by GitHub Actions).
+</ParamField>
+
+## Terraform Configuration
+
+<ParamField path="TF_PLUGIN_CACHE_DIR" type="string">
+  Directory for Terraform provider plugin cache.
+  
+  ```yaml
+  env:
+    TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/cache
+  ```
+</ParamField>
+
+<ParamField path="TF_LOG" type="string">
+  Terraform log level: `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`.
+</ParamField>
+
+## Terragrunt Configuration
+
+<ParamField path="TG_PROVIDER_CACHE_DIR" type="string">
+  Directory for Terragrunt provider cache.
+</ParamField>
+
+<ParamField path="TERRAGRUNT_PROVIDER_CACHE_DIR" type="string">
+  Alternative provider cache directory for Terragrunt.
+</ParamField>
+
+<ParamField path="TG_PROVIDER_CACHE" type="string">
+  Enable Terragrunt provider caching. Set to `1` to enable.
+</ParamField>
+
+<ParamField path="TERRAGRUNT_PROVIDER_CACHE" type="string">
+  Enable Terragrunt provider caching. Set to `1` to enable.
+</ParamField>
+
+## State Locking
+
+<ParamField path="DISABLE_LOCKING" type="boolean" default="false">
+  Disable Terraform state locking. Set to `true` to disable.
+  
+  **Note**: Deprecated. Use `pr_locks: false` in `digger.yml` instead.
+</ParamField>
+
+## Reporting and Comments
+
+<ParamField path="ACCUMULATE_PLANS" type="boolean" default="false">
+  Consolidate all plan outputs into a single comment. Set to `true` to enable.
+</ParamField>
+
+<ParamField path="REPORTING_STRATEGY" type="string" default="comments_per_run">
+  Comment strategy: `comments_per_run` or `latest_run_comment`.
+</ParamField>
+
+## Drift Detection
+
+<ParamField path="INPUT_DRIFT_DETECTION_SLACK_NOTIFICATION_URL" type="string">
+  Slack webhook URL for drift detection notifications.
+</ParamField>
+
+<ParamField path="INPUT_DRIFT_DETECTION_ADVANCED_SLACK_NOTIFICATION_URL" type="string">
+  Advanced Slack webhook URL for drift detection (Enterprise feature).
+</ParamField>
+
+<ParamField path="INPUT_DRIFT_GITHUB_ISSUES" type="string">
+  Enable creating GitHub issues for drift detection.
+</ParamField>
+
+## Checkov Integration
+
+<ParamField path="ACTIVATE_VENV" type="boolean" default="false">
+  Activate Python virtual environment for Checkov. Automatically set to `true` when using `setup-checkov`.
+</ParamField>
+
+## Backend Feature Flags
+
+<ParamField path="DIGGER_ENABLE_INTERNAL_ENDPOINTS" type="boolean" default="false">
+  Enable internal API endpoints (backend only).
+</ParamField>
+
+<ParamField path="DIGGER_ENABLE_API_ENDPOINTS" type="boolean" default="false">
+  Enable public API endpoints (backend only).
+</ParamField>
+
+<ParamField path="DIGGER_PUBLIC_PATH_PREFIX" type="string">
+  URL path prefix for public endpoints (backend only).
+</ParamField>
+
+<ParamField path="DIGGER_REPORT_BEFORE_LOADING_CONFIG" type="boolean" default="false">
+  Report status before loading configuration (backend only).
+</ParamField>
+
+<ParamField path="DIGGER_GENERATION_ENABLED" type="boolean" default="false">
+  Enable project generation via external service (backend only).
+</ParamField>
+
+<ParamField path="DIGGER_GENERATION_ENDPOINT" type="string">
+  External generation service endpoint (backend only).
+</ParamField>
+
+<ParamField path="DIGGER_GENERATION_API_TOKEN" type="string">
+  API token for generation service (backend only).
+</ParamField>
+
+<ParamField path="DIGGER_CONFIG_REPO_CACHE_ENABLED" type="boolean" default="false">
+  Enable repository configuration caching (backend only).
+</ParamField>
+
+<ParamField path="DIGGER_LOAD_PROJECTS_ON_PUSH" type="boolean">
+  Load and validate projects on push events (backend only).
+</ParamField>
+
+<ParamField path="DIGGER_IGNORE_PULL_REQUEST_EVENTS" type="boolean" default="false">
+  Ignore pull request webhook events (backend only).
+</ParamField>
+
+<ParamField path="DIGGER_LIMIT_MAX_PROJECTS_TO_FILES_CHANGED" type="boolean" default="false">
+  Limit impacted projects based on changed files (backend only).
+</ParamField>
+
+<ParamField path="DIGGER_MAX_PROJECTS_PER_CHANGE" type="string">
+  Maximum number of projects to process per change (backend only).
+</ParamField>
+
+## AI Features
+
+<ParamField path="DIGGER_AI_SUMMARY_ENDPOINT" type="string">
+  Endpoint for AI-powered plan summaries (Enterprise).
+</ParamField>
+
+<ParamField path="DIGGER_AI_SUMMARY_API_TOKEN" type="string">
+  API token for AI summary service (Enterprise).
+</ParamField>
+
+## Authentication
+
+<ParamField path="HTTP_BASIC_AUTH_USERNAME" type="string">
+  Username for HTTP basic authentication (backend only).
+</ParamField>
+
+<ParamField path="HTTP_BASIC_AUTH_PASSWORD" type="string">
+  Password for HTTP basic authentication (backend only).
+</ParamField>
+
+<ParamField path="BEARER_AUTH_TOKEN" type="string">
+  Bearer token for API authentication (backend only).
+</ParamField>
+
+<ParamField path="JWT_PUBLIC_KEY" type="string">
+  Public key for JWT token verification (backend only).
+</ParamField>
+
+<ParamField path="WEBHOOK_SECRET" type="string">
+  Secret for webhook signature verification (backend only).
+</ParamField>
+
+<ParamField path="DIGGER_INTERNAL_SECRET" type="string">
+  Internal secret for service-to-service communication (backend only).
+</ParamField>
+
+<ParamField path="DIGGER_ENCRYPTION_SECRET" type="string">
+  Secret for encrypting sensitive data (backend only).
+</ParamField>
+
+## Database
+
+<ParamField path="PORT" type="string">
+  Port for backend server (backend only).
+</ParamField>
+
+<ParamField path="SENTRY_DSN" type="string">
+  Sentry DSN for error tracking (backend only).
+</ParamField>
+
+## Telemetry
+
+<ParamField path="TELEMETRY" type="boolean" default="true">
+  Enable anonymous usage telemetry. Set to `false` to disable.
+</ParamField>
+
+## Examples
+
+### Minimal Setup
+
+```yaml
+env:
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+### With AWS and Plan Storage
+
+```yaml
+env:
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  PLAN_UPLOAD_DESTINATION: aws
+  AWS_S3_BUCKET: terraform-plans
+  PLAN_UPLOAD_S3_ENCRYPTION_ENABLED: true
+  PLAN_UPLOAD_S3_ENCRYPTION_TYPE: KMS
+  PLAN_UPLOAD_S3_ENCRYPTION_KMS_ID: ${{ secrets.KMS_KEY_ID }}
+```
+
+### With Debugging
+
+```yaml
+env:
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  DIGGER_LOG_LEVEL: DEBUG
+  TF_LOG: DEBUG
+```
+
+### With Digger Backend
+
+```yaml
+env:
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  DIGGER_TOKEN: ${{ secrets.DIGGER_TOKEN }}
+  DIGGER_ORGANISATION: my-org
+  DIGGER_HOSTNAME: https://cloud.digger.dev
+```
+
+### With Caching
+
+```yaml
+env:
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/cache
+  TERRAGRUNT_PROVIDER_CACHE_DIR: ${{ github.workspace }}/cache
+  TG_PROVIDER_CACHE: "1"
+  TERRAGRUNT_PROVIDER_CACHE: "1"
+```
+
+### Drift Detection
+
+```yaml
+env:
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  INPUT_DRIFT_DETECTION_SLACK_NOTIFICATION_URL: ${{ secrets.SLACK_WEBHOOK }}
+```

@@ -1,0 +1,665 @@
+---
+title: "Debugging Tips and Log Analysis"
+description: "Advanced debugging techniques and log analysis for diagnosing Digger issues"
+---
+
+This guide covers advanced debugging techniques, log analysis strategies, and tools for diagnosing complex issues with Digger.
+
+## Enabling Debug Logging
+
+### Environment Variables
+
+<Accordion title="Application-level logging">
+  ```bash
+  # Set log level to debug
+  export LOG_LEVEL=debug
+  
+  # Structured logging output
+  export LOG_FORMAT=json  # json or text
+  ```
+</Accordion>
+
+<Accordion title="Terraform debug logs">
+  ```bash
+  # Enable Terraform debug output
+  export TF_LOG=DEBUG
+  export TF_LOG_PATH=./terraform-debug.log
+  
+  # Log levels: TRACE, DEBUG, INFO, WARN, ERROR
+  export TF_LOG=TRACE  # Most verbose
+  ```
+</Accordion>
+
+<Accordion title="GitHub Actions debugging">
+  ```yaml
+  # .github/workflows/digger.yml
+  env:
+    ACTIONS_STEP_DEBUG: true
+    ACTIONS_RUNNER_DEBUG: true
+    LOG_LEVEL: debug
+    TF_LOG: DEBUG
+  ```
+</Accordion>
+
+## Log Analysis
+
+### Understanding Log Structure
+
+Digger uses structured logging (slog) for consistent log output:
+
+```json
+{
+  "time": "2024-03-15T10:30:45Z",
+  "level": "ERROR",
+  "msg": "Failed to retrieve stored plan",
+  "error": "plan not found in storage",
+  "project": "production",
+  "pr_number": 123
+}
+```
+
+### Key Log Fields
+
+<Accordion title="Standard fields">
+  - `time` - Timestamp in RFC3339 format
+  - `level` - Log level (DEBUG, INFO, WARN, ERROR)
+  - `msg` - Human-readable message
+  - `error` - Error details if applicable
+</Accordion>
+
+<Accordion title="Context fields">
+  - `project` - Project name from digger.yml
+  - `pr_number` - Pull request number
+  - `repository` - GitHub repository
+  - `actor` - User who triggered the action
+  - `command` - Digger command being executed
+</Accordion>
+
+<Accordion title="Technical fields">
+  - `file` - Source file location
+  - `line` - Line number in code
+  - `function` - Function name
+  - `stack` - Stack trace for errors
+</Accordion>
+
+### Common Log Patterns
+
+<Accordion title="Configuration errors">
+  **Pattern:**
+  ```
+  ERROR Failed to read digger digger_config error=...
+  ```
+  
+  **Location:** `~/workspace/source/cli/pkg/usage/usage.go:83`
+  
+  **What to check:**
+  - YAML syntax in digger.yml
+  - File permissions
+  - Working directory
+  
+  **Example analysis:**
+  ```bash
+  # Validate YAML
+  yamllint digger.yml
+  
+  # Check file exists and is readable
+  ls -la digger.yml
+  cat digger.yml
+  ```
+</Accordion>
+
+<Accordion title="Lock provider errors">
+  **Pattern:**
+  ```
+  ERROR Failed to create lock provider error="could not get lock provider: ..."
+  ```
+  
+  **Location:** `~/workspace/source/cli/cmd/digger/root.go:116`
+  
+  **What to check:**
+  - Lock backend credentials
+  - DynamoDB/GCS/Azure table exists
+  - Network connectivity
+  - IAM/RBAC permissions
+  
+  **Debugging commands:**
+  ```bash
+  # For DynamoDB
+  aws dynamodb describe-table --table-name digger-locks
+  aws dynamodb get-item --table-name digger-locks --key '{"LockID": {"S": "test"}}'
+  
+  # Test connectivity
+  curl -v https://dynamodb.us-east-1.amazonaws.com/
+  ```
+</Accordion>
+
+<Accordion title="Command execution failures">
+  **Pattern:**
+  ```
+  ERROR Failed to Run digger plan command error=...
+  ERROR Failed to Run digger apply command error=...
+  ```
+  
+  **Locations:**
+  - `~/workspace/source/cli/pkg/digger/digger.go:303`
+  - `~/workspace/source/cli/pkg/digger/digger.go:502`
+  
+  **What to check:**
+  - Terraform binary availability
+  - Terraform configuration validity
+  - Required variables and credentials
+  - Working directory and file paths
+  
+  **Debugging steps:**
+  ```bash
+  # Verify Terraform
+  which terraform
+  terraform version
+  
+  # Validate configuration
+  cd <project-dir>
+  terraform init
+  terraform validate
+  
+  # Check credentials
+  aws sts get-caller-identity  # For AWS
+  gcloud auth list              # For GCP
+  ```
+</Accordion>
+
+<Accordion title="Policy check failures">
+  **Pattern:**
+  ```
+  ERROR Failed to validate plan error=...
+  ERROR Failed to check plan policy error=...
+  ERROR Failed to run plan policy check before apply error=...
+  ```
+  
+  **Locations:**
+  - `~/workspace/source/cli/pkg/digger/digger.go:313`
+  - `~/workspace/source/cli/pkg/digger/digger.go:409`
+  - `~/workspace/source/cli/pkg/digger/digger.go:422`
+  
+  **What to check:**
+  - Policy configuration in digger.yml
+  - Policy file syntax
+  - Plan output format
+  
+  **Example:**
+  ```bash
+  # Check plan can be parsed
+  terraform show -json plan.tfplan | jq .
+  ```
+</Accordion>
+
+<Accordion title="Storage and state errors">
+  **Pattern:**
+  ```
+  ERROR Failed to retrieve stored plan error=...
+  ERROR Failed to get plan storage error=...
+  ```
+  
+  **Locations:**
+  - `~/workspace/source/cli/pkg/digger/digger.go:402`
+  - `~/workspace/source/cli/pkg/github/github.go:173`
+  
+  **What to check:**
+  - S3/GCS/Azure storage credentials
+  - Bucket/container exists
+  - Object path is correct
+  - Storage permissions
+  
+  **Debugging:**
+  ```bash
+  # For S3
+  aws s3 ls s3://bucket-name/prefix/
+  aws s3api head-object --bucket bucket-name --key path/to/plan
+  
+  # Check permissions
+  aws s3api get-bucket-policy --bucket bucket-name
+  ```
+</Accordion>
+
+## Service-Level Debugging
+
+### Health Check Endpoints
+
+<Accordion title="Check service health">
+  ```bash
+  # Basic health check
+  curl http://localhost:8080/healthz
+  # Expected: 200 OK
+  
+  # Readiness check
+  curl http://localhost:8080/readyz
+  # Expected: 200 OK
+  ```
+</Accordion>
+
+### API Request Debugging
+
+<Accordion title="Enable request logging">
+  The service logs all requests with structured data:
+  
+  ```json
+  {
+    "time": "2024-03-15T10:30:45Z",
+    "level": "INFO",
+    "msg": "Request completed",
+    "method": "POST",
+    "path": "/v1/units",
+    "status": 201,
+    "duration_ms": 45,
+    "request_id": "550e8400-e29b-41d4-a716-446655440000"
+  }
+  ```
+</Accordion>
+
+<Accordion title="Test API endpoints directly">
+  ```bash
+  # Create unit
+  curl -X POST http://localhost:8080/v1/units \
+    -H "Content-Type: application/json" \
+    -d '{"id": "test-unit", "labels": {"env": "dev"}}'
+  
+  # List units
+  curl http://localhost:8080/v1/units
+  
+  # Get unit
+  curl http://localhost:8080/v1/units/test-unit
+  
+  # Test backend
+  curl http://localhost:8080/v1/backend/test-unit
+  ```
+</Accordion>
+
+<Accordion title="Inspect storage backend">
+  ```bash
+  # For S3 storage
+  export OPENTACO_S3_BUCKET="my-bucket"
+  export OPENTACO_S3_REGION="us-east-1"
+  export OPENTACO_S3_PREFIX="opentaco/"
+  
+  # List objects
+  aws s3 ls s3://$OPENTACO_S3_BUCKET/$OPENTACO_S3_PREFIX
+  
+  # Check unit state
+  aws s3 cp s3://$OPENTACO_S3_BUCKET/$OPENTACO_S3_PREFIX/unit-id/terraform.tfstate -
+  
+  # Check lock status
+  aws s3 cp s3://$OPENTACO_S3_BUCKET/$OPENTACO_S3_PREFIX/unit-id/terraform.tfstate.lock -
+  ```
+</Accordion>
+
+## Error Code Analysis
+
+### Domain Error Codes
+
+From `~/workspace/source/taco/internal/domain/errors.go:17-23`:
+
+<Accordion title="NOT_FOUND">
+  **Code:** `NOT_FOUND`
+  
+  **HTTP Status:** 404
+  
+  **Example:**
+  ```json
+  {
+    "error": "NOT_FOUND: Unit not found: my-unit",
+    "details": {
+      "resource": "unit",
+      "id": "my-unit"
+    }
+  }
+  ```
+  
+  **How to fix:**
+  - Verify the resource ID is correct
+  - Check if the resource was deleted
+  - List available resources to confirm
+</Accordion>
+
+<Accordion title="ALREADY_EXISTS">
+  **Code:** `ALREADY_EXISTS`
+  
+  **HTTP Status:** 409
+  
+  **Example:**
+  ```json
+  {
+    "error": "ALREADY_EXISTS: Unit already exists: my-unit",
+    "details": {
+      "resource": "unit",
+      "id": "my-unit"
+    }
+  }
+  ```
+  
+  **How to fix:**
+  - Use a different identifier
+  - Delete the existing resource first
+  - Use update operation instead of create
+</Accordion>
+
+<Accordion title="LOCK_CONFLICT">
+  **Code:** `LOCK_CONFLICT`
+  
+  **HTTP Status:** 409
+  
+  **Example:**
+  ```json
+  {
+    "error": "LOCK_CONFLICT: lock conflict on unit my-unit",
+    "details": {
+      "unit_id": "my-unit",
+      "lock_id": "550e8400-e29b-41d4-a716-446655440000"
+    }
+  }
+  ```
+  
+  **How to fix:**
+  - Wait for the lock to be released
+  - Check who holds the lock
+  - Force unlock if operation is stuck (use with caution)
+  
+  ```bash
+  # Check lock status
+  taco unit status my-unit
+  
+  # Unlock if necessary
+  taco unit unlock my-unit <lock-id>
+  ```
+</Accordion>
+
+<Accordion title="INVALID_INPUT">
+  **Code:** `INVALID_INPUT`
+  
+  **HTTP Status:** 400
+  
+  **Example:**
+  ```json
+  {
+    "error": "INVALID_INPUT: invalid unit_id: must not be empty",
+    "details": {
+      "field": "unit_id",
+      "reason": "must not be empty"
+    }
+  }
+  ```
+  
+  **How to fix:**
+  - Review the error message for specific validation failure
+  - Check input format and constraints
+  - Ensure all required fields are provided
+</Accordion>
+
+<Accordion title="INTERNAL_ERROR">
+  **Code:** `INTERNAL_ERROR`
+  
+  **HTTP Status:** 500
+  
+  **Example:**
+  ```json
+  {
+    "error": "INTERNAL_ERROR: Failed to write to storage",
+    "details": {}
+  }
+  ```
+  
+  **How to fix:**
+  - Check service logs for detailed error
+  - Verify backend dependencies (storage, database) are healthy
+  - Retry the operation
+  - Contact support if issue persists
+</Accordion>
+
+## Network Debugging
+
+<Accordion title="Trace HTTP requests">
+  ```bash
+  # Using curl with verbose output
+  curl -v -X POST http://localhost:8080/v1/units \
+    -H "Content-Type: application/json" \
+    -d '{"id": "test"}'
+  
+  # Using httpie for cleaner output
+  http -v POST localhost:8080/v1/units id=test
+  ```
+</Accordion>
+
+<Accordion title="Monitor network traffic">
+  ```bash
+  # Using tcpdump
+  sudo tcpdump -i any -A 'port 8080'
+  
+  # Using ngrep
+  sudo ngrep -d any -W byline port 8080
+  ```
+</Accordion>
+
+<Accordion title="Test connectivity to backends">
+  ```bash
+  # Test S3 connectivity
+  aws s3 ls --region us-east-1
+  
+  # Test with custom endpoint
+  aws s3 ls --endpoint-url http://localhost:8080/s3
+  
+  # Test DNS resolution
+  nslookup s3.amazonaws.com
+  dig s3.amazonaws.com
+  ```
+</Accordion>
+
+## Performance Debugging
+
+<Accordion title="Profile memory usage">
+  ```bash
+  # Enable Go profiling
+  export GODEBUG=gctrace=1
+  
+  # Run with profiling
+  go tool pprof http://localhost:8080/debug/pprof/heap
+  ```
+</Accordion>
+
+<Accordion title="Analyze slow requests">
+  ```bash
+  # Check request duration in logs
+  grep "duration_ms" service.log | awk '{print $NF}' | sort -n
+  
+  # Find slow requests (> 1000ms)
+  jq 'select(.duration_ms > 1000)' service.log
+  ```
+</Accordion>
+
+<Accordion title="Monitor resource usage">
+  ```bash
+  # CPU and memory usage
+  top -p $(pgrep -f statesman)
+  
+  # Detailed process stats
+  ps aux | grep statesman
+  
+  # File descriptors
+  lsof -p $(pgrep -f statesman) | wc -l
+  ```
+</Accordion>
+
+## Common Debugging Workflows
+
+### Workflow 1: Command Not Working
+
+<Accordion title="Step-by-step debugging">
+  1. **Verify command syntax**
+     ```bash
+     taco unit create --help
+     ```
+  
+  2. **Run with debug logging**
+     ```bash
+     export LOG_LEVEL=debug
+     taco unit create my-unit
+     ```
+  
+  3. **Check service logs**
+     ```bash
+     tail -f /var/log/opentaco/service.log
+     ```
+  
+  4. **Test API directly**
+     ```bash
+     curl -v -X POST http://localhost:8080/v1/units \
+       -H "Content-Type: application/json" \
+       -d '{"id": "my-unit"}'
+     ```
+  
+  5. **Verify storage backend**
+     ```bash
+     aws s3 ls s3://bucket/prefix/
+     ```
+</Accordion>
+
+### Workflow 2: GitHub Action Failing
+
+<Accordion title="Systematic investigation">
+  1. **Identify exit code** from workflow logs
+  
+  2. **Find error message** in step output
+  
+  3. **Enable debug mode**
+     ```yaml
+     env:
+       ACTIONS_STEP_DEBUG: true
+       LOG_LEVEL: debug
+     ```
+  
+  4. **Check configuration**
+     ```bash
+     yamllint digger.yml
+     ```
+  
+  5. **Verify permissions**
+     ```yaml
+     permissions:
+       contents: read
+       pull-requests: write
+     ```
+  
+  6. **Test locally with act**
+     ```bash
+     act pull_request -s GITHUB_TOKEN=xxx
+     ```
+</Accordion>
+
+### Workflow 3: Lock Issues
+
+<Accordion title="Resolving lock conflicts">
+  1. **Check lock status**
+     ```bash
+     taco unit status my-unit
+     ```
+  
+  2. **View lock details in storage**
+     ```bash
+     aws s3 cp s3://bucket/prefix/my-unit/terraform.tfstate.lock -
+     ```
+  
+  3. **Identify lock holder**
+     ```json
+     {
+       "ID": "550e8400-e29b-41d4-a716-446655440000",
+       "Operation": "OperationTypePlan",
+       "Who": "user@example.com",
+       "Created": "2024-03-15T10:30:00Z"
+     }
+     ```
+  
+  4. **Contact lock holder** or wait for timeout
+  
+  5. **Force unlock if necessary** (caution!)
+     ```bash
+     taco unit unlock my-unit <lock-id>
+     ```
+</Accordion>
+
+## Log Collection for Support
+
+<Accordion title="Gather diagnostic information">
+  ```bash
+  #!/bin/bash
+  # collect-logs.sh
+  
+  OUTPUT_DIR="digger-diagnostics-$(date +%Y%m%d-%H%M%S)"
+  mkdir -p "$OUTPUT_DIR"
+  
+  # System information
+  uname -a > "$OUTPUT_DIR/system-info.txt"
+  
+  # Digger version
+  taco --version > "$OUTPUT_DIR/version.txt" 2>&1
+  
+  # Configuration
+  cp digger.yml "$OUTPUT_DIR/" 2>/dev/null
+  
+  # Service logs
+  journalctl -u opentaco --since "1 hour ago" > "$OUTPUT_DIR/service.log" 2>&1
+  
+  # GitHub Actions logs (if applicable)
+  gh run view --log > "$OUTPUT_DIR/github-actions.log" 2>&1
+  
+  # Terraform version
+  terraform version > "$OUTPUT_DIR/terraform-version.txt" 2>&1
+  
+  # Environment variables (sanitized)
+  env | grep -E '(OPENTACO|DIGGER|TF_|AWS|GITHUB)' | \
+    sed 's/=.*SECRET.*/=***/' | \
+    sed 's/=.*TOKEN.*/=***/' | \
+    sed 's/=.*KEY.*/=***/' > "$OUTPUT_DIR/env.txt"
+  
+  # Create archive
+  tar -czf "$OUTPUT_DIR.tar.gz" "$OUTPUT_DIR"
+  echo "Diagnostics saved to: $OUTPUT_DIR.tar.gz"
+  ```
+</Accordion>
+
+## Tools and Utilities
+
+<Accordion title="Recommended debugging tools">
+  - **jq** - JSON processor for log analysis
+  - **httpie** - User-friendly HTTP client
+  - **act** - Run GitHub Actions locally
+  - **yamllint** - YAML validator
+  - **aws-cli** - AWS service interaction
+  - **curl** - HTTP request testing
+  - **tcpdump/ngrep** - Network traffic analysis
+</Accordion>
+
+<Accordion title="Log analysis one-liners">
+  ```bash
+  # Count errors by type
+  jq -r 'select(.level=="ERROR") | .msg' service.log | sort | uniq -c
+  
+  # Find slowest requests
+  jq -r 'select(.duration_ms) | "\(.duration_ms)\t\(.path)"' service.log | \
+    sort -rn | head -20
+  
+  # Extract all error messages
+  jq -r 'select(.level=="ERROR") | "[\(.time)] \(.msg): \(.error)"' service.log
+  
+  # Group by project
+  jq -r 'select(.project) | .project' service.log | sort | uniq -c
+  
+  # Find authentication failures
+  jq 'select(.status==401 or .status==403)' service.log
+  ```
+</Accordion>
+
+## Next Steps
+
+For specific issues:
+
+- [Common Issues](/troubleshooting/common-issues) - Frequently encountered problems
+- [GitHub Action Errors](/troubleshooting/action-errors) - Exit codes and CI/CD issues
+- [GitHub Discussions](https://github.com/diggerhq/digger/discussions) - Community help
+- [Discord Community](https://discord.gg/digger) - Real-time support

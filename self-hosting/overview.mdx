@@ -1,0 +1,249 @@
+---
+title: Self-Hosting Overview
+description: Learn about OpenTaco's self-hosting architecture, components, and deployment options
+---
+
+OpenTaco can be self-hosted on your own infrastructure, giving you complete control over your Terraform automation platform. This guide covers the architecture, components, and available deployment methods.
+
+## Architecture
+
+OpenTaco consists of several interconnected services that work together to provide Terraform automation:
+
+### Core Services
+
+**Orchestrator (Port 3000)**
+- Terraform workflow orchestration and CI/CD management
+- GitHub App integration for PR automation
+- Project and run management
+- Requires PostgreSQL database (`orchestrator` database)
+- Health check endpoint: `/health`
+
+**Statesman (Port 8080)**
+- Terraform remote backend (TFE-compatible API)
+- State file storage and management
+- Workspace and configuration version handling
+- Supports S3 or in-memory storage
+- Requires PostgreSQL database (`statesman` database)
+
+**Token Service (Port 8081)**
+- API token management and authentication
+- Token lifecycle and permissions
+- Requires PostgreSQL database (`token_service` database)
+
+**Drift Service (Port 3000)**
+- Drift detection and scheduling
+- Periodic infrastructure checks
+- Notification management
+- Shares database with orchestrator
+
+**Sidecar (Port 9100)**
+- Sandbox execution environment
+- E2B integration for secure Terraform runs
+- Supports remote execution workflows
+
+**UI (Port 3030)**
+- Web interface for OpenTaco
+- WorkOS authentication integration
+- Dashboard and project management
+- Connects to all backend services
+
+### Infrastructure Dependencies
+
+**PostgreSQL (3 databases)**
+- `orchestrator` - Orchestrator and drift service data
+- `statesman` - Remote backend state and workspaces
+- `token_service` - API token storage
+
+**Object Storage (S3-compatible)**
+- Terraform state files (when using S3 backend)
+- Configuration versions and artifacts
+- Supports AWS S3, MinIO, or other S3-compatible storage
+
+**Message Queue (Optional)**
+- Background job processing
+- Can use local-exec for simpler deployments
+
+## Deployment Options
+
+OpenTaco supports multiple deployment methods to fit your infrastructure:
+
+### Docker Compose
+Ideal for development, testing, and small-scale production deployments. Uses profile-based configuration to start platform infrastructure and application services separately.
+
+**Pros:**
+- Quick setup with single command
+- All services in one stack
+- Great for local development
+- Built-in PostgreSQL and MinIO
+
+**Cons:**
+- Limited scalability
+- Manual scaling required
+- Less suitable for high availability
+
+[Learn more →](/self-hosting/docker-compose)
+
+### Kubernetes with Helm
+Production-ready deployment using Helm charts. Supports horizontal scaling, rolling updates, and cloud-native features.
+
+**Pros:**
+- Production-grade reliability
+- Horizontal scaling
+- Cloud SQL and managed database support
+- Ingress and TLS management
+- Rolling updates and health checks
+
+**Cons:**
+- More complex setup
+- Requires Kubernetes knowledge
+- Higher resource overhead
+
+[Learn more →](/self-hosting/kubernetes)
+
+### Railway
+One-click deployment using Railway's platform. Fastest way to get OpenTaco running with minimal configuration.
+
+**Pros:**
+- One-click deployment
+- Automatic SSL/TLS
+- Managed databases and storage
+- Built-in monitoring
+
+**Cons:**
+- Platform lock-in
+- Limited customization
+- Cost considerations
+
+[Learn more →](/self-hosting/railway)
+
+## Architecture Profiles
+
+OpenTaco supports different deployment profiles to match your needs:
+
+### Platform Profile
+Starts infrastructure services only:
+- PostgreSQL databases (orchestrator, statesman, token-service)
+- MinIO object storage
+- Storage initialization
+
+Use this when you want to run application services separately or use external databases.
+
+### OpenTaco Profile
+Starts application services only:
+- Orchestrator
+- Statesman
+- Token Service
+- Drift
+- Sidecar
+- UI
+
+Use this when you have external databases and object storage (e.g., RDS, S3).
+
+### All Profile
+Starts both platform and application services. Best for complete local development or self-contained deployments.
+
+## Networking and Communication
+
+### Service Communication
+
+Services communicate using internal URLs:
+
+```bash
+# Docker Compose internal URLs
+http://orchestrator:3000
+http://statesman:8080
+http://token-service:8081
+http://drift:3000
+http://sidecar:9100
+
+# Kubernetes internal URLs
+http://taco-orchestrator:3000
+http://taco-statesman:8080
+http://taco-token-service:8081
+http://taco-drift:3000
+http://taco-sidecar:9100
+```
+
+### Public URLs
+
+Configure public URLs for external access:
+
+- `PUBLIC_BASE_URL` - Main application URL for webhooks and callbacks
+- `WORKOS_REDIRECT_URI` - OAuth callback URL for authentication
+- GitHub App webhook URL - For PR automation
+
+## Security Considerations
+
+### Secrets Management
+
+All deployment methods support multiple secret management approaches:
+
+1. **Environment files** (`.env` files for Docker Compose)
+2. **Kubernetes secrets** (for Helm deployments)
+3. **External secret managers** (AWS Secrets Manager, HashiCorp Vault)
+
+### Required Secrets
+
+**GitHub App Credentials:**
+- `GITHUB_APP_ID`
+- `GITHUB_APP_CLIENT_ID`
+- `GITHUB_APP_CLIENT_SECRET`
+- `GITHUB_APP_PRIVATE_KEY_BASE64`
+- `GITHUB_WEBHOOK_SECRET`
+
+**WorkOS Credentials (for UI):**
+- `WORKOS_CLIENT_ID`
+- `WORKOS_API_KEY`
+- `WORKOS_COOKIE_PASSWORD`
+- `WORKOS_WEBHOOK_SECRET`
+
+**E2B Credentials (for Sidecar):**
+- `E2B_API_KEY`
+- `E2B_BAREBONES_TEMPLATE_ID`
+
+**Internal Secrets:**
+- Database passwords (generate secure random strings)
+- `DIGGER_INTERNAL_SECRET` (50+ characters)
+- `OPENTACO_SECRET_KEY` (32+ characters for URL signing)
+- `OPENTACO_OAUTH_STATE_KEY` (32+ characters)
+
+### Authentication Flow
+
+1. User accesses UI (port 3030)
+2. UI redirects to WorkOS for authentication
+3. WorkOS callback returns to UI with session
+4. UI uses internal secrets to communicate with backend services
+5. Backend services authenticate GitHub App for repository access
+
+## Health Checks
+
+All services expose health check endpoints:
+
+- **Orchestrator:** `GET /health` (port 3000)
+- **Statesman:** `GET /health` (port 8080)
+- **Drift:** `GET /health` (port 3000)
+- **UI:** `GET /api/health` (port 3030)
+
+Configure your load balancer or ingress to use these endpoints for readiness and liveness probes.
+
+## Database Schema Management
+
+OpenTaco handles database migrations automatically on startup. Set `ALLOW_DIRTY=false` (default) to ensure clean migrations, or `ALLOW_DIRTY=true` if your database already has a schema.
+
+## Next Steps
+
+Choose your deployment method:
+
+<CardGroup cols={3}>
+  <Card title="Docker Compose" icon="docker" href="/self-hosting/docker-compose">
+    Quick local setup with all services
+  </Card>
+  <Card title="Kubernetes" icon="dharmachakra" href="/self-hosting/kubernetes">
+    Production deployment with Helm
+  </Card>
+  <Card title="Railway" icon="train" href="/self-hosting/railway">
+    One-click cloud deployment
+  </Card>
+</CardGroup>
+
+After deployment, configure your environment variables using the [Configuration Reference](/self-hosting/configuration).

@@ -1,0 +1,191 @@
+---
+title: "Configure Apply-After-Merge Workflow"
+description: "Set up automated apply runs when pull requests are merged to your default branch"
+---
+
+By default, Digger does not run `apply` on merge. This is a safer approach that follows the traditional workflow: run `apply` manually while the PR is still open, then merge when it succeeds. However, the tradeoff is that your main branch falls behind the actual state of your infrastructure.
+
+You can configure Digger to automatically run `apply` when PRs are merged, treating the merge as the deployment trigger.
+
+## When to Use Apply-After-Merge
+
+This workflow is ideal for:
+
+- **Highly sensitive environments** where you want every infrastructure change to go through code review and merge before deployment
+- **Foundation infrastructure** that changes infrequently (VPC definitions, IAM roles, etc.)
+- **Teams following strict GitOps principles** where the repository should be the single source of truth
+- **Compliance requirements** that mandate all changes be merged before deployment
+
+## Tradeoffs
+
+**Benefits:**
+- Main branch always reflects deployed infrastructure state
+- Follows GitOps best practices (plan = artifact, apply = deploy the artifact)
+- Clear audit trail through Git history
+- No risk of drift between merged code and deployed resources
+
+**Drawbacks:**
+- Slower iteration cycle if `apply` fails
+- Need to create a new PR for every fix
+- Cannot validate full deployment before merge
+
+<Steps>
+
+<Step title="Configure digger.yml">
+Add the following configuration to disable manual apply commands and trigger apply on merge:
+
+```yaml
+# Disable manual apply commands in PR comments
+disable_digger_apply_comment: true
+# Disable apply status checks during PR
+disable_digger_apply_status_check: true
+
+projects:
+  - name: production
+    dir: prod
+    workflow: auto-apply
+
+workflows:
+  auto-apply:
+    workflow_configuration:
+      # Only run plan when PRs are updated
+      on_pull_request_pushed: [digger plan]
+      # Unlock projects when PR is closed
+      on_pull_request_closed: [digger unlock]
+      # Run apply when merged to default branch
+      on_commit_to_default: [digger apply]
+```
+
+**Configuration breakdown:**
+- `disable_digger_apply_comment: true` - Prevents users from commenting `digger apply` on PRs
+- `disable_digger_apply_status_check: true` - Removes the apply status check from PR requirements
+- `on_pull_request_pushed: [digger plan]` - Runs plan automatically when PR is updated
+- `on_commit_to_default: [digger apply]` - Triggers apply when PR is merged to main/master
+</Step>
+
+<Step title="Set up branch protection">
+Configure your repository's branch protection rules to require:
+
+1. **Plan status check must pass** before merging
+2. **Code review approval** from designated reviewers
+3. **All checks must pass** including any other CI/CD validations
+
+This ensures that:
+- Terraform plans are validated before merge
+- Changes are reviewed by team members
+- The apply job will run with verified code
+</Step>
+
+<Step title="Test the workflow">
+Create a test PR with a small infrastructure change:
+
+```hcl
+# prod/main.tf
+resource "null_resource" "test" {
+  triggers = {
+    timestamp = timestamp()
+  }
+}
+```
+
+1. Open a PR - Digger will automatically run `plan`
+2. Review the plan output in the PR comment
+3. Get approval from reviewers
+4. Merge the PR to your default branch
+5. Digger will automatically run `apply` on the merged commit
+
+![Apply workflow run](/images/onboarding/configure-pr-automation-workflows--apply-workflow-run.png)
+</Step>
+
+<Step title="Monitor apply jobs">
+After merging, monitor the apply job:
+
+- Check the Actions/CI workflow for the merged commit
+- Review apply output for any errors
+- If apply fails, you'll need to create a new PR with fixes
+- The failed apply won't block your main branch, but your infrastructure may be out of sync
+</Step>
+
+</Steps>
+
+## Alternative: Top-Level Configuration
+
+You can also enable apply-after-merge globally using the top-level setting:
+
+```yaml
+apply_after_merge: true
+
+projects:
+  - name: production
+    dir: prod
+  - name: staging  
+    dir: staging
+```
+
+This applies the behavior to all projects unless overridden by a project-specific workflow.
+
+## Handling Failed Applies
+
+When an apply fails after merge:
+
+1. **Investigate the error** in the workflow logs
+2. **Create a fix PR** with the necessary changes
+3. **Follow the same process** - plan, review, merge
+4. **Don't force-push** to main to trigger re-runs; use proper PRs for audit trail
+
+## Combining with Other Workflows
+
+You can mix apply-after-merge with apply-before-merge for different environments:
+
+```yaml
+projects:
+  - name: development
+    dir: dev
+    workflow: manual-apply
+  - name: production
+    dir: prod
+    workflow: auto-apply
+
+workflows:
+  manual-apply:
+    workflow_configuration:
+      on_pull_request_pushed: [digger plan]
+      on_pull_request_closed: [digger unlock]
+      on_commit_to_default: [digger unlock]
+  
+  auto-apply:
+    workflow_configuration:
+      on_pull_request_pushed: [digger plan]
+      on_pull_request_closed: [digger unlock]
+      on_commit_to_default: [digger apply]
+```
+
+This allows faster iteration in development while maintaining strict controls in production.
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Apply doesn't run after merge">
+    **Check:**
+    - Workflow configuration has `on_commit_to_default: [digger apply]`
+    - The commit was actually merged (not force-pushed directly)
+    - The workflow file is configured to trigger on push to default branch
+    - No project locks are preventing the apply
+  </Accordion>
+
+  <Accordion title="Users can still comment 'digger apply' on PRs">
+    **Solution:**
+    Set `disable_digger_apply_comment: true` at the top level of `digger.yml` to completely disable the apply command in PR comments.
+  </Accordion>
+
+  <Accordion title="Apply status check still shows on PRs">
+    **Solution:**
+    Set `disable_digger_apply_status_check: true` in `digger.yml` to remove the apply check from PR requirements.
+  </Accordion>
+</AccordionGroup>
+
+## Related Resources
+
+- [Apply Requirements](/ce/howto/apply-requirements) - Configure conditions for apply
+- [Auto Merge](/ce/howto/auto-merge) - Automatically merge PRs after successful apply
+- [Workflow Configuration](/ce/reference/digger.yml#workflow-configuration) - Complete workflow reference

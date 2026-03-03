@@ -1,0 +1,423 @@
+---
+title: OPA policies
+description: Enforce infrastructure policies using Open Policy Agent to control Terraform operations and resource configurations
+---
+
+Digger integrates with Open Policy Agent (OPA) to enforce policies on Terraform plans, controlling what can be deployed and who can deploy it.
+
+## What is OPA?
+
+Open Policy Agent (OPA) is a policy engine that uses the Rego language to define and enforce rules. With Digger, you can use OPA to:
+
+- Validate Terraform plans before apply
+- Enforce compliance requirements (CIS, SOC2, PCI-DSS)
+- Control access based on user, team, or resource
+- Prevent risky infrastructure changes
+
+<Note>
+OPA policies are evaluated before Terraform operations, providing a safety gate for infrastructure changes.
+</Note>
+
+## Policy types
+
+Digger supports three types of policies:
+
+### Access policies
+
+Control who can run Terraform commands:
+
+```rego
+package digger
+
+default allow = false
+
+# Allow infrastructure team members
+allow {
+    input.requestedBy in ["alice", "bob"]
+    input.command in ["plan", "apply"]
+}
+
+# Allow team leads to destroy
+allow {
+    "team-leads" in input.teams
+    input.command == "destroy"
+}
+
+# Require approval for production
+allow {
+    input.projectName == "prod-vpc"
+    count(input.approvals) > 0
+}
+```
+
+### Plan policies
+
+Validate Terraform plan output:
+
+```rego
+package digger
+
+default allow = true
+
+# Deny if plan creates more than 10 resources
+deny[msg] {
+    count(input.resource_changes.add) > 10
+    msg := "Cannot create more than 10 resources in a single apply"
+}
+
+# Deny if sensitive resources are destroyed
+deny[msg] {
+    some i
+    input.resource_changes.destroy[i].type == "aws_rds_instance"
+    msg := "Cannot destroy RDS instances without manual approval"
+}
+```
+
+### Drift policies
+
+Control drift detection behavior:
+
+```rego
+package digger
+
+default allow = true
+
+# Skip drift detection for dev environments
+allow {
+    startswith(input.projectName, "dev-")
+}
+```
+
+## Policy providers
+
+<Tabs>
+  <Tab title="Local files">
+    Store policies in your repository:
+    
+    ```yaml
+    # digger.yml
+    policies:
+      access_policy_path: "policies/access.rego"
+      plan_policy_path: "policies/plan.rego"
+    ```
+    
+    ```bash
+    # Repository structure
+    .
+    ├── policies/
+    │   ├── access.rego
+    │   └── plan.rego
+    └── digger.yml
+    ```
+  </Tab>
+  
+  <Tab title="HTTP endpoint">
+    Fetch policies from a remote server:
+    
+    ```yaml
+    # Environment variables
+    DIGGER_HOSTNAME: https://policies.example.com
+    DIGGER_ORGANISATION: my-org
+    DIGGER_TOKEN: your-token
+    ```
+    
+    Digger will fetch from:
+    - Access: `GET /orgs/{org}/access-policy`
+    - Plan: `GET /orgs/{org}/plan-policy`
+  </Tab>
+  
+  <Tab title="Digger backend">
+    Use Digger's managed policy service:
+    
+    ```yaml
+    # Configured automatically with Digger Cloud
+    # Policies managed via UI
+    ```
+  </Tab>
+</Tabs>
+
+## Policy evaluation
+
+Policies receive input from Digger:
+
+```json
+{
+  "scmOrganisation": "myorg",
+  "scmRepository": "infrastructure",
+  "projectName": "prod-vpc",
+  "projectDir": "terraform/prod/vpc",
+  "command": "apply",
+  "prNumber": 123,
+  "requestedBy": "alice",
+  "teams": ["infrastructure", "sre"],
+  "approvals": ["bob", "charlie"],
+  "approvalTeams": ["team-leads"],
+  "planPolicyViolations": [],
+  "planOutput": "... terraform plan output ..."
+}
+```
+
+## Access policy examples
+
+### Require team membership
+
+```rego
+package digger
+
+default allow = false
+
+# Infrastructure team can do anything
+allow {
+    "infrastructure" in input.teams
+}
+
+# Developers can only plan
+allow {
+    "developers" in input.teams
+    input.command == "plan"
+}
+```
+
+### Require approvals for production
+
+```rego
+package digger
+
+default allow = true
+
+# Production requires at least 2 approvals
+allow {
+    startswith(input.projectName, "prod-")
+    count(input.approvals) >= 2
+}
+```
+
+### Restrict based on time
+
+```rego
+package digger
+
+import future.keywords.in
+
+default allow = false
+
+# No deploys on Friday afternoon
+allow {
+    time.weekday(time.now_ns()) != "Friday"
+}
+
+allow {
+    time.clock([hour, _, _], time.now_ns())
+    hour < 15  # Before 3 PM
+}
+```
+
+## Plan policy examples
+
+### Prevent destruction
+
+```rego
+package digger
+
+default allow = true
+
+deny[msg] {
+    some i
+    input.resource_changes.destroy[i]
+    msg := sprintf("Cannot destroy resource: %s", [input.resource_changes.destroy[i].address])
+}
+```
+
+### Enforce tagging
+
+```rego
+package digger
+
+required_tags := ["Environment", "Owner", "CostCenter"]
+
+deny[msg] {
+    some i
+    resource := input.resource_changes.create[i]
+    resource.type == "aws_instance"
+    
+    missing := required_tags - {tag | resource.values.tags[tag]}
+    count(missing) > 0
+    
+    msg := sprintf("Resource %s missing required tags: %v", [resource.address, missing])
+}
+```
+
+### Cost control
+
+```rego
+package digger
+
+max_instances := 50
+
+deny[msg] {
+    count([r | input.resource_changes.create[r].type == "aws_instance"]) > max_instances
+    msg := sprintf("Cannot create more than %d instances", [max_instances])
+}
+```
+
+## Policy checker implementation
+
+```go
+// From libs/policy/policy.go:30
+type NoOpPolicyChecker struct {}
+
+func (p NoOpPolicyChecker) CheckAccessPolicy(
+    SCMOrganisation string,
+    SCMrepository string,
+    projectName string,
+    projectDir string,
+    command string,
+    prNumber *int,
+    requestedBy string,
+    teams []string,
+    approvals []string,
+    approvalTeams []string,
+    planPolicyViolations []string,
+) (bool, error) {
+    return true, nil  // No-op allows everything
+}
+```
+
+Default policy (if none configured):
+
+```rego
+// From libs/policy/policy.go:17
+package digger
+
+default allow = true
+
+allow = (count(input.planPolicyViolations) == 0)
+```
+
+## Using Conftest
+
+Integrate with Conftest for local policy testing:
+
+```yaml
+# digger.yml
+projects:
+  - name: prod-vpc
+    workflow:
+      plan:
+        steps:
+          - init
+          - plan
+          - run: |
+              terraform show -json plan.tfplan > plan.json
+              conftest test plan.json -p policies/
+```
+
+See [using OPA with Conftest](/guides/using-opa-conftest) for details.
+
+## Policy violations
+
+When a policy denies an operation:
+
+1. **Operation blocked** - Terraform command doesn't execute
+2. **Comment posted** - Violation details posted to PR
+3. **Logged** - Violation recorded in audit log
+
+Example violation comment:
+
+```
+❌ Policy Violation
+
+Access denied for project prod-vpc
+
+Reason:
+- Production applies require 2 approvals (found 0)
+- User 'alice' not in allowed teams
+
+Contact #infrastructure-team for assistance.
+```
+
+## Testing policies
+
+Test policies locally with OPA:
+
+```bash
+# Install OPA
+brew install opa
+
+# Test policy
+opa eval -i input.json -d policy.rego "data.digger.allow"
+```
+
+Example input.json:
+
+```json
+{
+  "projectName": "prod-vpc",
+  "command": "apply",
+  "requestedBy": "alice",
+  "teams": ["infrastructure"],
+  "approvals": ["bob"]
+}
+```
+
+## Best practices
+
+<CardGroup cols={2}>
+  <Card title="Start permissive" icon="door-open">
+    Begin with `default allow = true` and add restrictions gradually
+  </Card>
+  <Card title="Test thoroughly" icon="vial">
+    Test policies with realistic input before deploying to production
+  </Card>
+  <Card title="Provide clear messages" icon="message">
+    Write helpful deny messages that explain how to resolve violations
+  </Card>
+  <Card title="Version control" icon="code-branch">
+    Store policies in Git alongside your Terraform code
+  </Card>
+</CardGroup>
+
+## Troubleshooting
+
+<Accordion title="Policy not evaluated">
+  Check:
+  - Policy file path is correct in digger.yml
+  - File is committed to repository
+  - Rego syntax is valid (use `opa check`)
+  - Policy provider credentials (if using HTTP)
+</Accordion>
+
+<Accordion title="Unexpected denials">
+  Enable debug logging to see policy input:
+  
+  ```yaml
+  env:
+    DIGGER_LOG_LEVEL: DEBUG
+  ```
+  
+  Review input sent to policy in logs.
+</Accordion>
+
+<Accordion title="Performance issues">
+  - Keep policies simple and focused
+  - Avoid expensive operations in policies
+  - Cache policy fetches for HTTP providers
+  - Use local files for faster evaluation
+</Accordion>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="OPA documentation" icon="book" href="https://www.openpolicyagent.org/docs/latest/">
+    Learn Rego policy language
+  </Card>
+  <Card title="RBAC setup" icon="users" href="/features/rbac">
+    Configure role-based access
+  </Card>
+  <Card title="Conftest guide" icon="check" href="/guides/using-opa-conftest">
+    Use Conftest for testing
+  </Card>
+  <Card title="Policy examples" icon="file-code" href="https://github.com/open-policy-agent/opa/tree/main/examples">
+    Browse example policies
+  </Card>
+</CardGroup>

@@ -1,0 +1,129 @@
+---
+title: 'Authentication'
+description: 'Learn how to authenticate with the Digger Backend API'
+---
+
+## Authentication Methods
+
+The Digger Backend API supports multiple authentication methods:
+
+1. **Bearer Token (API Token)** - Recommended for API access
+2. **Bearer Token (JWT)** - For web-based authentication
+3. **CLI Token** - For CLI tool access
+
+## API Token Authentication
+
+API tokens are the recommended way to authenticate with the API. Tokens are prefixed with `t:` and tied to your organization.
+
+### Creating an API Token
+
+To create an API token, use the admin endpoint:
+
+```bash
+POST /tokens/issue-access-token
+```
+
+This endpoint requires admin-level permissions.
+
+### Using API Tokens
+
+Include the token in the `Authorization` header:
+
+```bash
+curl -H "Authorization: Bearer t:your-api-token-here" \
+  https://your-digger-instance.com/api/projects
+```
+
+## JWT Authentication
+
+JWT tokens are used for web application authentication. Include the JWT in the `Authorization` header:
+
+```bash
+curl -H "Authorization: Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9..." \
+  https://your-digger-instance.com/api/projects
+```
+
+### JWT Requirements
+
+JWT tokens must:
+- Be signed with RSA
+- Include a `tenantId` claim matching your organization
+- Include appropriate `permissions` claims
+
+## CLI Token Authentication
+
+CLI tokens are prefixed with `cli:` and are used by the Digger CLI tool:
+
+```bash
+curl -H "Authorization: Bearer cli:your-cli-token-here" \
+  https://your-digger-instance.com/repos/my-repo/projects
+```
+
+## Organization Headers
+
+Some endpoints require organization identification via headers:
+
+<ParamField header="X-Organisation-Id" type="string" required>
+  Your organization's external ID
+</ParamField>
+
+<ParamField header="X-Organisation-Source" type="string" required>
+  The source of the organization ID (e.g., `github`)
+</ParamField>
+
+## Permission Levels
+
+Tokens have different permission levels:
+
+### Admin (`digger.all.*`)
+
+Full access to all resources:
+- Create, read, update, delete projects
+- Manage policies
+- Issue tokens
+- Update organization settings
+
+### Read Access (`digger.all.read.*`)
+
+Read-only access to resources:
+- List and view projects
+- View runs and job status
+- Read policies
+
+### CLI Access
+
+Limited access for CLI operations:
+- Read projects
+- Update job status
+- Access project-specific endpoints
+
+## Authentication Examples
+
+### API Token Example
+
+```bash
+curl -X GET \
+  https://your-digger-instance.com/api/projects \
+  -H "Authorization: Bearer t:abc123def456" \
+  -H "X-Organisation-Id: org-12345" \
+  -H "X-Organisation-Source: github"
+```
+
+### JWT Example
+
+```javascript
+const response = await fetch('https://your-digger-instance.com/api/projects', {
+  headers: {
+    'Authorization': `Bearer ${jwtToken}`,
+    'Content-Type': 'application/json'
+  }
+});
+```
+
+## Security Best Practices
+
+- Store tokens securely and never commit them to version control
+- Use environment variables for token storage
+- Rotate tokens regularly
+- Use the minimum required permission level
+- Revoke tokens immediately if compromised

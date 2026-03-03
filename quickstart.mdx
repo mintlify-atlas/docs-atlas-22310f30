@@ -1,80 +1,418 @@
 ---
 title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+description: "Get Digger running in GitHub Actions with Terraform in under 10 minutes"
 ---
 
-## Get started in three steps
+This guide walks you through setting up Digger for a single Terraform project in GitHub Actions. You'll configure PR automation so that Digger runs `terraform plan` on pull requests and allows you to apply changes via PR comments.
 
-Get your documentation site running locally and make your first customization.
+<Note>
+  **Prerequisites:**
+  - A GitHub repository with Terraform code
+  - GitHub Actions enabled in your repository
+  - AWS credentials (or another cloud provider) available as GitHub secrets
+  - Basic familiarity with Terraform and GitHub Actions
+</Note>
 
-### Step 1: Set up your local environment
+## Step 1: Create digger.yml
+
+Add a `digger.yml` configuration file at the root of your repository. This file tells Digger which Terraform projects to manage.
+
+```yaml digger.yml
+projects:
+  - name: production
+    dir: infrastructure/prod
+    workspace: default
+```
 
 <AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
+  <Accordion title="Configuration explanation">
+    - `name` - A unique identifier for this project (appears in PR comments)
+    - `dir` - Path to the directory containing Terraform files (relative to repo root)
+    - `workspace` - Terraform workspace to use (usually `default` for simple setups)
   </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
+  
+  <Accordion title="Multiple projects">
+    You can manage multiple Terraform projects in one repository:
     
-    <Tip>Your preview updates automatically as you edit files.</Tip>
+    ```yaml
+    projects:
+      - name: production
+        dir: infrastructure/prod
+      - name: staging
+        dir: infrastructure/staging
+      - name: networking
+        dir: infrastructure/network
+    ```
+  </Accordion>
+  
+  <Accordion title="Using OpenTofu">
+    If you're using OpenTofu instead of Terraform:
+    
+    ```yaml
+    projects:
+      - name: production
+        dir: infrastructure/prod
+        opentofu: true
+    ```
   </Accordion>
 </AccordionGroup>
 
-### Step 2: Deploy your changes
+## Step 2: Create GitHub Actions workflow
+
+Create `.github/workflows/digger_workflow.yml` in your repository:
+
+```yaml .github/workflows/digger_workflow.yml
+name: Digger Workflow
+
+on:
+  workflow_dispatch:
+    inputs:
+      spec:
+        required: true
+      run_name:
+        required: false
+
+run-name: "${{inputs.run_name}}"
+
+jobs:
+  digger-job:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+      id-token: write
+      pull-requests: write
+      issues: read
+      statuses: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run Digger
+        uses: diggerhq/digger@vLatest
+        with:
+          digger-spec: ${{ inputs.spec }}
+          setup-terraform: true
+          terraform-version: 1.5.5
+          setup-aws: true
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-1
+        env:
+          GITHUB_CONTEXT: ${{ toJson(github) }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+<Warning>
+  This example uses AWS static credentials for simplicity. For production, use **OIDC authentication** instead. See [Using OIDC with AWS](/guides/using-oidc) for setup instructions.
+</Warning>
 
 <AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
+  <Accordion title="Workflow explanation">
+    **Trigger:** The workflow is triggered by `workflow_dispatch` with a `spec` input. Digger's orchestrator will trigger this workflow automatically when PR events occur.
     
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
-
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
-
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
+    **Permissions:** The job needs specific GitHub permissions to:
+    - Read PR details (`pull-requests: read`)
+    - Post comments (`pull-requests: write`)
+    - Update commit statuses (`statuses: write`)
+    - Write to the repository (`contents: write`)
+    
+    **Digger action:** The `diggerhq/digger` action:
+    - Receives the run specification from the orchestrator
+    - Installs Terraform
+    - Configures AWS credentials
+    - Executes Terraform commands
+    - Posts results back to the PR
+  </Accordion>
+  
+  <Accordion title="Using OIDC (recommended)">
+    For production environments, use OIDC instead of static credentials:
+    
+    ```yaml
+    - name: Run Digger
+      uses: diggerhq/digger@vLatest
+      with:
+        digger-spec: ${{ inputs.spec }}
+        setup-terraform: true
+        terraform-version: 1.5.5
+        setup-aws: true
+        aws-role-to-assume: arn:aws:iam::123456789012:role/digger-role
+        aws-region: us-east-1
+      env:
+        GITHUB_CONTEXT: ${{ toJson(github) }}
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    ```
+    
+    See [AWS OIDC setup guide](/setup/aws) for complete instructions.
+  </Accordion>
+  
+  <Accordion title="Using OpenTofu">
+    To use OpenTofu instead of Terraform:
+    
+    ```yaml
+    - name: Run Digger
+      uses: diggerhq/digger@vLatest
+      with:
+        digger-spec: ${{ inputs.spec }}
+        setup-opentofu: true
+        opentofu-version: 1.6.1
+        # ... rest of your configuration
+    ```
   </Accordion>
 </AccordionGroup>
 
-### Step 3: Go live
+## Step 3: Configure the Digger orchestrator
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+The Digger orchestrator receives GitHub webhooks and triggers your workflow. You have two options:
+
+<Tabs>
+  <Tab title="Digger Cloud (easiest)">
+    1. Sign up at [https://cloud.digger.dev](https://cloud.digger.dev)
+    2. Install the Digger GitHub App in your repository
+    3. Connect your repository in the Digger dashboard
+    
+    The cloud orchestrator handles webhook management and workflow triggering automatically.
+    
+    <Note>
+      With Digger Cloud, your Terraform runs still execute in your GitHub Actions runners. The orchestrator only triggers workflows - your cloud credentials never leave your CI environment.
+    </Note>
+  </Tab>
+  
+  <Tab title="Self-hosted orchestrator">
+    Self-host the Digger orchestrator using Docker Compose or Kubernetes:
+    
+    ```bash
+    # Clone the repository
+    git clone https://github.com/diggerhq/digger.git
+    cd digger/self-hosting/docker-compose
+    
+    # Configure environment variables
+    cp orchestrator.env.example orchestrator.env
+    # Edit orchestrator.env with your GitHub App credentials
+    
+    # Start the orchestrator
+    docker-compose up -d
+    ```
+    
+    See [Self-hosting documentation](/self-hosting/overview) for complete setup instructions.
+  </Tab>
+</Tabs>
+
+## Step 4: Set up GitHub App
+
+The Digger orchestrator uses a GitHub App to receive webhook events and trigger workflows.
+
+<Tabs>
+  <Tab title="Digger Cloud">
+    If using Digger Cloud, install the Digger GitHub App:
+    
+    1. Go to [https://github.com/apps/digger-cloud](https://github.com/apps/digger-cloud)
+    2. Click **Install**
+    3. Select the repositories where you want to enable Digger
+    4. Authorize the installation
+  </Tab>
+  
+  <Tab title="Self-hosted">
+    Create a GitHub App for your self-hosted orchestrator:
+    
+    1. Go to your GitHub organization settings
+    2. Navigate to **Developer settings** > **GitHub Apps** > **New GitHub App**
+    3. Configure the app:
+       - **Homepage URL:** Your orchestrator URL
+       - **Webhook URL:** `https://your-orchestrator/github/webhook`
+       - **Webhook secret:** Generate a random secret
+       
+    4. Set permissions:
+       - **Repository permissions:**
+         - Contents: Read & write
+         - Issues: Read & write
+         - Pull requests: Read & write
+         - Commit statuses: Read & write
+       - **Organization permissions:**
+         - Members: Read
+       
+    5. Subscribe to events:
+       - Pull request
+       - Push
+       - Issue comment
+       - Pull request review comment
+       
+    6. Generate a private key and save it
+    7. Install the app on your repositories
+    
+    See [GitHub App setup](/setup/github-actions#github-app-configuration) for detailed instructions.
+  </Tab>
+</Tabs>
+
+## Step 5: Test your setup
+
+Now test that everything works:
+
+1. Create a new branch in your repository:
+   ```bash
+   git checkout -b test-digger
+   ```
+
+2. Make a change to your Terraform code:
+   ```bash
+   # Example: Add a tag to a resource
+   echo 'locals { test_tag = "digger-test" }' >> infrastructure/prod/main.tf
+   ```
+
+3. Commit and push your changes:
+   ```bash
+   git add .
+   git commit -m "Test Digger setup"
+   git push origin test-digger
+   ```
+
+4. Open a pull request on GitHub
+
+5. Digger should automatically comment on the PR with the Terraform plan:
+
+   ```
+   Terraform plan for project production:
+   
+   Terraform will perform the following actions:
+   
+   # (your plan output here)
+   
+   Plan: 0 to add, 1 to change, 0 to destroy.
+   ```
+
+6. To apply the changes, comment on the PR:
+   ```
+   digger apply
+   ```
+
+7. Digger will run `terraform apply` and post the results
+
+<Check>
+  **Success!** You now have Digger running Terraform in your CI pipeline with PR automation.
+</Check>
+
+## Understanding the workflow
+
+Here's what happens when you open a PR:
+
+```mermaid
+sequenceDiagram
+    participant Dev as Developer
+    participant GH as GitHub
+    participant Orch as Digger Orchestrator
+    participant GHA as GitHub Actions
+    participant TF as Terraform
+    
+    Dev->>GH: Opens Pull Request
+    GH->>Orch: Sends webhook event
+    Orch->>GH: Triggers workflow_dispatch
+    GH->>GHA: Starts workflow run
+    GHA->>GHA: Checkout code
+    GHA->>TF: terraform plan
+    TF-->>GHA: Plan output
+    GHA->>GH: Post plan as PR comment
+    
+    Dev->>GH: Comments "digger apply"
+    GH->>Orch: Sends comment webhook
+    Orch->>GH: Triggers workflow_dispatch
+    GH->>GHA: Starts workflow run
+    GHA->>TF: terraform apply
+    TF-->>GHA: Apply output
+    GHA->>GH: Post apply result
+```
+
+## Environment variables reference
+
+The Digger action requires these environment variables:
+
+| Variable | Description | Required |
+|----------|-------------|----------|
+| `GITHUB_TOKEN` | GitHub token for API access | Yes |
+| `GITHUB_CONTEXT` | Full GitHub event context | Yes |
+| `AWS_ACCESS_KEY_ID` | AWS access key (if using static credentials) | For AWS |
+| `AWS_SECRET_ACCESS_KEY` | AWS secret key (if using static credentials) | For AWS |
+
+<Note>
+  For the complete list of supported inputs, see [GitHub Action configuration](/configuration/github-actions-workflow).
+</Note>
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card
+    title="Configure digger.yml"
+    icon="gear"
+    href="/configuration/digger-yml"
+  >
+    Learn about workflows, dependencies, and advanced project configuration
+  </Card>
+  
+  <Card
+    title="Set up OIDC"
+    icon="shield"
+    href="/guides/using-oidc"
+  >
+    Replace static credentials with secure OIDC authentication
+  </Card>
+  
+  <Card
+    title="Enable drift detection"
+    icon="triangle-exclamation"
+    href="/features/drift-detection"
+  >
+    Automatically detect when infrastructure drifts from code
+  </Card>
+  
+  <Card
+    title="Multi-account AWS"
+    icon="aws"
+    href="/guides/multi-account-aws"
+  >
+    Configure cross-account access for AWS organizations
+  </Card>
 </CardGroup>
 
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Workflow doesn't trigger on PR">
+    **Check:**
+    - GitHub App is installed on your repository
+    - Webhook events are being delivered (check GitHub App settings)
+    - Orchestrator is running and accessible
+    - `digger.yml` exists in your repository root
+    
+    **Debug:**
+    ```bash
+    # Check orchestrator logs
+    docker-compose logs orchestrator
+    ```
+  </Accordion>
+  
+  <Accordion title="Terraform plan fails with authentication error">
+    **Check:**
+    - AWS credentials are set correctly in GitHub secrets
+    - IAM role/user has permissions for your Terraform resources
+    - `aws-region` matches your Terraform provider configuration
+    
+    **For OIDC:**
+    - Trust relationship is configured correctly
+    - GitHub Actions has `id-token: write` permission
+  </Accordion>
+  
+  <Accordion title="Digger doesn't find my project">
+    **Check:**
+    - Project `dir` in `digger.yml` matches your Terraform directory
+    - Changed files in PR overlap with project directory
+    - `digger.yml` syntax is valid YAML
+    
+    **Validate:**
+    ```bash
+    # Check YAML syntax
+    yamllint digger.yml
+    ```
+  </Accordion>
+</AccordionGroup>
+
+For more troubleshooting help, see [Common Issues](/troubleshooting/common-issues) or join our [Community Slack](https://bit.ly/diggercommunity).

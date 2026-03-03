@@ -1,0 +1,341 @@
+---
+title: PR-level locks
+description: Prevent concurrent Terraform operations with PR-level locks that work alongside Terraform's native state locking
+---
+
+Digger implements PR-level locks to prevent race conditions when multiple pull requests attempt to modify the same Terraform project simultaneously.
+
+## Why PR-level locks?
+
+Terraform's native state locking prevents concurrent operations within a single execution, but doesn't prevent:
+
+- Multiple PRs running plans simultaneously
+- One PR applying while another is planning
+- Race conditions across different CI jobs
+
+<Note>
+PR-level locks complement Terraform's state locks by adding coordination at the pull request level.
+</Note>
+
+## How it works
+
+<Steps>
+  <Step title="Lock acquisition">
+    When a PR runs `terraform plan` or `apply`, Digger:
+    
+    1. Checks if project is locked by another PR
+    2. Verifies the locking PR is still open
+    3. Acquires lock if available
+    4. Stores lock in configured backend (DynamoDB, GCS, or Azure)
+  </Step>
+  
+  <Step title="Lock verification">
+    Before each operation:
+    
+    ```go
+    // From libs/locking/locking.go:50
+    func (projectLock *PullRequestLock) Lock() (bool, error) {
+        lockId := projectLock.LockId()
+        
+        // Verify no hanging locks from closed PRs
+        noHangingLocks, err := projectLock.verifyNoHangingLocks()
+        if err != nil {
+            return false, err
+        }
+        
+        // Check existing lock
+        existingLockTransactionId, err := projectLock.InternalLock.GetLock(lockId)
+        if existingLockTransactionId != nil {
+            if *existingLockTransactionId == projectLock.PrNumber {
+                return true, nil  // Already locked by this PR
+            }
+            return false, fmt.Errorf("Project locked by PR #%d", *existingLockTransactionId)
+        }
+        
+        // Acquire lock
+        return projectLock.InternalLock.Lock(projectLock.PrNumber, lockId)
+    }
+    ```
+  </Step>
+  
+  <Step title="Automatic cleanup">
+    Digger automatically releases locks when:
+    
+    - PR is merged
+    - PR is closed
+    - `digger unlock` command is run
+    - Apply completes successfully
+  </Step>
+</Steps>
+
+## Lock providers
+
+Digger supports multiple lock storage backends:
+
+<Tabs>
+  <Tab title="AWS DynamoDB">
+    ```yaml
+    # Configure via environment variables
+    AWS_REGION: us-east-1
+    LOCKING_PROVIDER: aws
+    LOCK_TABLE_NAME: digger-locks
+    ```
+    
+    DynamoDB table schema:
+    ```hcl
+    resource "aws_dynamodb_table" "locks" {
+      name           = "digger-locks"
+      billing_mode   = "PAY_PER_REQUEST"
+      hash_key       = "LockID"
+      
+      attribute {
+        name = "LockID"
+        type = "S"
+      }
+    }
+    ```
+  </Tab>
+  
+  <Tab title="GCP GCS">
+    ```yaml
+    # Configure via environment variables
+    LOCKING_PROVIDER: gcp
+    GOOGLE_LOCK_BUCKET: digger-locks
+    ```
+    
+    Bucket configuration:
+    ```bash
+    gsutil mb -l us-central1 gs://digger-locks
+    gsutil versioning set on gs://digger-locks
+    ```
+  </Tab>
+  
+  <Tab title="Azure Blob">
+    ```yaml
+    # Configure via environment variables
+    LOCKING_PROVIDER: azure
+    AZURE_STORAGE_ACCOUNT: diggerlockstorage
+    AZURE_CONTAINER_NAME: locks
+    ```
+    
+    Container setup:
+    ```bash
+    az storage container create \
+      --name locks \
+      --account-name diggerlockstorage
+    ```
+  </Tab>
+  
+  <Tab title="Backend (Orchestrator)">
+    When using Digger orchestrator, locks are stored in the PostgreSQL database:
+    
+    ```yaml
+    # No configuration needed - automatic with orchestrator
+    # Locks stored in 'locks' table
+    ```
+  </Tab>
+</Tabs>
+
+## Lock structure
+
+```go
+// From libs/locking/locking.go:26
+type PullRequestLock struct {
+    InternalLock     Lock
+    CIService        ci.PullRequestService
+    Reporter         reporting.Reporter
+    ProjectName      string
+    ProjectNamespace string  // e.g., "owner/repo"
+    PrNumber         int
+}
+
+type Lock interface {
+    Lock(transactionId int, resource string) (bool, error)
+    Unlock(resource string) (bool, error)
+    GetLock(resource string) (*int, error)
+}
+```
+
+## Lock ID format
+
+Locks are identified by:
+
+```
+{namespace}#{project_name}
+```
+
+Example: `myorg/myrepo#prod-vpc`
+
+## Configuration
+
+Enable or disable locking per project:
+
+```yaml
+# digger.yml
+projects:
+  - name: prod-vpc
+    pr_locks: true  # Enable PR locks (default)
+    
+  - name: dev-sandbox
+    pr_locks: false  # Disable for development
+```
+
+Global configuration:
+
+```yaml
+# Disable locks globally
+pr_locks: false
+
+projects:
+  - name: prod-vpc
+    # Inherits global setting
+```
+
+## Lock behavior
+
+### Plan operations
+
+By default, `plan` operations don't acquire locks:
+
+```yaml
+projects:
+  - name: prod
+    lock_on_plan: false  # Default - don't lock for plan
+```
+
+Enable plan locking for critical projects:
+
+```yaml
+projects:
+  - name: production
+    lock_on_plan: true  # Lock even for plan operations
+```
+
+### Apply operations
+
+Apply operations always acquire locks (unless `pr_locks: false`).
+
+## Hanging lock detection
+
+Digger automatically detects and cleans up locks from closed PRs:
+
+```go
+// From libs/locking/locking.go:110
+func (projectLock *PullRequestLock) verifyNoHangingLocks() (bool, error) {
+    lockId := projectLock.LockId()
+    transactionId, err := projectLock.InternalLock.GetLock(lockId)
+    
+    if transactionId != nil && *transactionId != projectLock.PrNumber {
+        // Check if PR holding lock is closed
+        isPrClosed, err := projectLock.CIService.IsClosed(*transactionId)
+        if isPrClosed {
+            // Release lock held by closed PR
+            _, err := projectLock.InternalLock.Unlock(lockId)
+            return true, nil
+        }
+        
+        // Lock still held by open PR
+        return false, fmt.Errorf("Project locked by PR #%d", *transactionId)
+    }
+    return true, nil
+}
+```
+
+## Manual lock management
+
+Unlock a project manually:
+
+```bash
+# In PR comment
+digger unlock
+
+# Unlock specific project
+digger unlock prod-vpc
+```
+
+<Warning>
+Only unlock manually if you're certain no operations are running. Unlocking during an apply can cause state corruption.
+</Warning>
+
+## Lock notifications
+
+When a lock is held by another PR, Digger posts a comment:
+
+```
+Project prod-vpc locked by another PR #123 (failed to acquire lock). 
+The locking plan must be applied or discarded before future plans can execute.
+```
+
+## Disabling locks
+
+For backendless mode or development:
+
+```yaml
+# In GitHub Actions workflow
+env:
+  DISABLE_LOCKING: "true"
+```
+
+Or in digger.yml:
+
+```yaml
+pr_locks: false
+```
+
+## Lock storage comparison
+
+| Provider | Setup Complexity | Cost | Availability | Best For |
+|----------|-----------------|------|--------------|----------|
+| DynamoDB | Medium | Low (PAY_PER_REQUEST) | High | AWS workloads |
+| GCS | Low | Low | High | GCP workloads |
+| Azure Blob | Medium | Low | High | Azure workloads |
+| Backend DB | None (automatic) | Included | High | Orchestrator users |
+
+## Troubleshooting
+
+<Accordion title="Lock stuck after PR closed">
+  Digger should automatically detect and release locks from closed PRs. If not:
+  
+  1. Verify CI service can access PR status
+  2. Check lock provider credentials
+  3. Manually unlock: `digger unlock <project>`
+</Accordion>
+
+<Accordion title="Unable to acquire lock">
+  Check:
+  - Which PR holds the lock (see error message)
+  - If locking PR is still open
+  - Lock provider is accessible
+  - Credentials are valid
+</Accordion>
+
+<Accordion title="Lock provider errors">
+  Common causes:
+  - DynamoDB table doesn't exist
+  - Insufficient IAM permissions
+  - Bucket/container not accessible
+  - Network connectivity issues
+  
+  Enable debug logging:
+  ```yaml
+  env:
+    DIGGER_LOG_LEVEL: DEBUG
+  ```
+</Accordion>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="AWS setup" icon="aws" href="/setup/aws">
+    Configure DynamoDB for locks
+  </Card>
+  <Card title="GCP setup" icon="google" href="/setup/gcp">
+    Configure GCS for locks
+  </Card>
+  <Card title="RBAC" icon="shield" href="/features/rbac">
+    Control who can unlock
+  </Card>
+  <Card title="Workflows" icon="diagram-project" href="/concepts/workflows">
+    Configure workflow behavior
+  </Card>
+</CardGroup>

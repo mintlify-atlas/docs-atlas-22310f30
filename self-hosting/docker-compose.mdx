@@ -1,0 +1,457 @@
+---
+title: Docker Compose Deployment
+description: Deploy OpenTaco using Docker Compose for development and small-scale production environments
+---
+
+Docker Compose provides a straightforward way to deploy OpenTaco with all services and dependencies. This method is ideal for development, testing, and small-scale production deployments.
+
+## Prerequisites
+
+- Docker Engine 20.10+
+- Docker Compose v2.0+
+- 4GB+ RAM available
+- Git (to clone the repository)
+
+## Quick Start
+
+<Steps>
+  <Step title="Clone the repository">
+    ```bash
+    git clone https://github.com/diggerhq/digger.git
+    cd digger
+    ```
+  </Step>
+
+  <Step title="Copy environment files">
+    Copy the example environment files and fill in your credentials:
+    
+    ```bash
+    cp self-hosting/docker-compose/orchestrator.env.example self-hosting/docker-compose/orchestrator.env
+    cp self-hosting/docker-compose/drift.env.example self-hosting/docker-compose/drift.env
+    cp self-hosting/docker-compose/sidecar.env.example self-hosting/docker-compose/sidecar.env
+    cp self-hosting/docker-compose/ui.env.example self-hosting/docker-compose/ui.env
+    ```
+  </Step>
+
+  <Step title="Configure required variables">
+    Edit the environment files to add your credentials. At minimum, configure:
+    
+    **orchestrator.env:**
+    ```bash
+    GITHUB_APP_ID=your_github_app_id
+    GITHUB_APP_CLIENT_ID=your_client_id
+    GITHUB_APP_CLIENT_SECRET=your_client_secret
+    GITHUB_APP_PRIVATE_KEY_BASE64=your_base64_encoded_private_key
+    GITHUB_WEBHOOK_SECRET=your_webhook_secret
+    ```
+    
+    **sidecar.env:**
+    ```bash
+    E2B_API_KEY=your_e2b_api_key
+    E2B_BAREBONES_TEMPLATE_ID=your_template_id
+    ```
+    
+    **ui.env:**
+    ```bash
+    WORKOS_CLIENT_ID=your_workos_client_id
+    WORKOS_API_KEY=your_workos_api_key
+    WORKOS_COOKIE_PASSWORD=generate_random_32_char_string
+    WORKOS_WEBHOOK_SECRET=your_workos_webhook_secret
+    ```
+  </Step>
+
+  <Step title="Update docker-compose.yml secrets">
+    Replace all `CHANGE_ME` values in `docker-compose.yml` with secure random strings:
+    
+    ```yaml
+    # Generate secure passwords
+    POSTGRES_PASSWORD=postgres-password-CHANGE_ME
+    MINIO_ROOT_PASSWORD=minio-password-CHANGE_ME
+    DIGGER_INTERNAL_SECRET=orchestrator-secret-CHANGE_ME
+    OPENTACO_SECRET_KEY=secret-CHANGE_ME
+    HTTP_BASIC_AUTH_PASSWORD=basic-auth-password-CHANGE_ME
+    ```
+  </Step>
+
+  <Step title="Set your public URL">
+    Update all instances of `public-url-including-scheme-CHANGE_ME` in `docker-compose.yml` with your actual public URL (e.g., `https://opentaco.yourdomain.com`).
+  </Step>
+
+  <Step title="Start the services">
+    Use profiles to control which services start:
+    
+    ```bash
+    # Start everything (platform + app)
+    docker compose --profile all up -d
+    
+    # Or use the Makefile
+    make -C self-hosting/docker-compose all-up
+    ```
+  </Step>
+
+  <Step title="Verify services are running">
+    ```bash
+    docker compose ps
+    
+    # Check service health
+    curl http://localhost:3000/health  # Orchestrator
+    curl http://localhost:8080/health  # Statesman
+    ```
+  </Step>
+</Steps>
+
+## Deployment Profiles
+
+The Docker Compose stack supports three profiles:
+
+### Platform Profile
+
+Starts infrastructure services only:
+
+```bash
+docker compose --profile platform up -d
+# Or
+make -C self-hosting/docker-compose platform-up
+```
+
+**Services started:**
+- `postgres-orchestrator` (port 5432)
+- `postgres-statesman` (port 5433)
+- `postgres-token-service` (port 5434)
+- `minio` (port 9000 API, 9001 console)
+- `minio-init` (initialization job)
+
+### OpenTaco Profile
+
+Starts application services only (assumes external databases/storage):
+
+```bash
+docker compose --profile opentaco up -d
+# Or
+make -C self-hosting/docker-compose opentaco-up
+```
+
+**Services started:**
+- `orchestrator` (port 3000)
+- `statesman` (port 8080)
+- `token-service` (port 8081)
+- `drift` (port 3001)
+- `sidecar` (port 9100)
+- `ui` (port 3030)
+
+### All Profile
+
+Starts both platform and application services:
+
+```bash
+docker compose --profile all up -d
+# Or
+make -C self-hosting/docker-compose all-up
+```
+
+## Service Configuration
+
+### Port Mappings
+
+| Service | Internal Port | Mapped Port | Purpose |
+|---------|--------------|-------------|----------|
+| orchestrator | 3000 | 3000 | Orchestrator API |
+| statesman | 8080 | 8080 | Remote backend API |
+| token-service | 8081 | 8081 | Token management |
+| drift | 3000 | 3001 | Drift detection |
+| sidecar | 9100 | 9100 | Sandbox execution |
+| ui | 3030 | 3030 | Web interface |
+| postgres-orchestrator | 5432 | 5432 | Orchestrator DB |
+| postgres-statesman | 5432 | 5433 | Statesman DB |
+| postgres-token-service | 5432 | 5434 | Token service DB |
+| minio | 9000 | 9000 | S3 API |
+| minio | 9001 | 9001 | MinIO console |
+
+### Volumes
+
+Persistent data is stored in named volumes:
+
+```yaml
+volumes:
+  postgres-orchestrator-data:  # Orchestrator database
+  postgres-statesman-data:     # Statesman database
+  postgres-token-service-data: # Token service database
+  minio-data:                  # Object storage
+```
+
+### Health Checks
+
+**PostgreSQL Services:**
+```yaml
+healthcheck:
+  test: ["CMD-SHELL", "pg_isready -U postgres"]
+  interval: 5s
+  timeout: 5s
+  retries: 5
+```
+
+**Sidecar:**
+```yaml
+healthcheck:
+  test: ["CMD", "curl", "-f", "http://localhost:9100/health"]
+  interval: 10s
+  timeout: 5s
+  retries: 3
+```
+
+## Environment Variables
+
+### Orchestrator Service
+
+Key environment variables for the orchestrator service:
+
+```yaml
+environment:
+  # Background jobs
+  - BACKGROUND_JOBS_CLIENT_TYPE=local-exec
+  
+  # Database
+  - DATABASE_URL=postgres://postgres:PASSWORD@postgres-orchestrator:5432/orchestrator?sslmode=disable
+  
+  # API configuration
+  - DIGGER_ENABLE_API_ENDPOINTS=true
+  - DIGGER_ENABLE_INTERNAL_ENDPOINTS=true
+  - DIGGER_INTERNAL_SECRET=orchestrator-secret-CHANGE_ME
+  - DIGGER_LOAD_PROJECTS_ON_PUSH=true
+  - DIGGER_PUBLIC_PATH_PREFIX=/orchestrator
+  
+  # GitHub organization
+  - GITHUB_ORG=<REPLACE_ME>
+  
+  # URLs
+  - PUBLIC_BASE_URL=public-url-including-scheme-CHANGE_ME
+  - INTERNAL_BASE_URL=http://orchestrator:3000
+  
+  # HTTP Basic Auth
+  - HTTP_BASIC_AUTH=true
+  - HTTP_BASIC_AUTH_PASSWORD=basic-auth-password-CHANGE_ME
+  - HTTP_BASIC_AUTH_USERNAME=admin
+  
+  # Projects refresh binary
+  - PROJECTS_REFRESH_BIN=/app/projects_refesh_main
+```
+
+### Statesman Service
+
+Key environment variables for the statesman service:
+
+```yaml
+environment:
+  # S3 configuration (MinIO)
+  - AWS_ACCESS_KEY_ID=minioadmin
+  - AWS_ENDPOINT=http://minio:9000
+  - AWS_SECRET_ACCESS_KEY=minio-password-CHANGE_ME
+  
+  # Server configuration
+  - OPENTACO_ALLOW_X_FORWARDED_FOR=true
+  - OPENTACO_AUTHs_DISABLE=true
+  - OPENTACO_E2B_SIDECAR_URL=http://sidecar:9100
+  - OPENTACO_ENABLE_INTERNAL_ENDPOINTS=statesman-secret-CHANGE_ME
+  - OPENTACO_PORT=8080
+  
+  # Database
+  - OPENTACO_POSTGRES_DATABASE=statesman
+  - OPENTACO_POSTGRES_DBNAME=statesman
+  - OPENTACO_POSTGRES_HOST=postgres-statesman
+  - OPENTACO_POSTGRES_PASSWORD=postgres-password-CHANGE_ME
+  - OPENTACO_POSTGRES_PORT=5432
+  - OPENTACO_POSTGRES_SSLMODE=disable
+  - OPENTACO_POSTGRES_USER=postgres
+  
+  # Storage
+  - OPENTACO_PUBLIC_BASE_URL=public-url-including-scheme-CHANGE_ME
+  - OPENTACO_QUERY_BACKEND=postgres
+  - OPENTACO_S3_BUCKET=opentaco
+  - OPENTACO_S3_PREFIX=opentaco/
+  - OPENTACO_S3_REGION=us-east-1
+  - OPENTACO_SANDBOX_PROVIDER=e2b
+  - OPENTACO_SECRET_KEY=secret-CHANGE_ME
+  - OPENTACO_STORAGE=s3
+```
+
+### UI Service
+
+Key environment variables for the UI service:
+
+```yaml
+environment:
+  - ALLOWED_HOSTS=localhost,127.0.0.1,<public-url-including-scheme-CHANGE_ME>
+  - DRIFT_REPORTING_BACKEND_WEBHOOK_SECRET=drift-secret-CHANGE_ME
+  - ORCHESTRATOR_BACKEND_SECRET=orchestrator-secret-CHANGE_ME
+  - ORCHESTRATOR_BACKEND_URL=http://orchestrator:3000
+  - ORCHESTRATOR_GITHUB_APP_URL=<public-url-including-scheme-CHANGE_ME>/github/setup
+  - PUBLIC_URL=public-url-including-scheme-CHANGE_ME
+  - STATESMAN_BACKEND_URL=http://statesman:8080
+  - STATESMAN_BACKEND_WEBHOOK_SECRET=statesman-secret-CHANGE_ME
+  - TOKENS_SERVICE_BACKEND_URL=http://token-service:8081
+  - WORKOS_REDIRECT_URI=https://your-domain.com/api/auth/callback
+```
+
+## Management Commands
+
+### Rebuild Services
+
+```bash
+# Rebuild all services
+make -C self-hosting/docker-compose rebuild PROFILE=all
+
+# Rebuild and start
+make -C self-hosting/docker-compose up-build PROFILE=all
+
+# Recreate containers
+make -C self-hosting/docker-compose recreate PROFILE=all
+```
+
+### View Logs
+
+```bash
+# All services
+docker compose logs -f
+
+# Specific service
+docker compose logs -f orchestrator
+docker compose logs -f statesman
+```
+
+### Stop Services
+
+```bash
+# Stop all
+docker compose --profile all down
+
+# Stop and remove volumes (WARNING: deletes data)
+docker compose --profile all down -v
+```
+
+### Access MinIO Console
+
+Open `http://localhost:9001` in your browser:
+- Username: `minioadmin`
+- Password: Value from `MINIO_ROOT_PASSWORD`
+
+### Database Access
+
+```bash
+# Connect to orchestrator database
+docker compose exec postgres-orchestrator psql -U postgres -d orchestrator
+
+# Connect to statesman database
+docker compose exec postgres-statesman psql -U postgres -d statesman
+
+# Connect to token service database
+docker compose exec postgres-token-service psql -U postgres -d token_service
+```
+
+## Production Considerations
+
+### Resource Limits
+
+Add resource limits to services in production:
+
+```yaml
+services:
+  orchestrator:
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+```
+
+### External Databases
+
+For production, use managed databases instead of containerized PostgreSQL:
+
+1. Remove the `postgres-*` services from docker-compose.yml
+2. Update `DATABASE_URL` and `OPENTACO_POSTGRES_*` variables to point to external databases
+3. Use the `opentaco` profile instead of `all`
+
+### SSL/TLS Termination
+
+Place a reverse proxy (nginx, Traefik, Caddy) in front of the services:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name opentaco.yourdomain.com;
+    
+    ssl_certificate /path/to/cert.pem;
+    ssl_certificate_key /path/to/key.pem;
+    
+    location / {
+        proxy_pass http://localhost:3030;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+### Backup Strategy
+
+```bash
+# Backup all databases
+docker compose exec postgres-orchestrator pg_dump -U postgres orchestrator > backup-orchestrator.sql
+docker compose exec postgres-statesman pg_dump -U postgres statesman > backup-statesman.sql
+docker compose exec postgres-token-service pg_dump -U postgres token_service > backup-token-service.sql
+
+# Backup MinIO data
+docker run --rm \
+  --volumes-from $(docker compose ps -q minio) \
+  -v $(pwd):/backup \
+  alpine tar czf /backup/minio-backup.tar.gz /data
+```
+
+## Troubleshooting
+
+### Services Won't Start
+
+```bash
+# Check service status
+docker compose ps
+
+# View service logs
+docker compose logs orchestrator
+
+# Check resource usage
+docker stats
+```
+
+### Database Connection Errors
+
+Verify database is ready:
+```bash
+docker compose exec postgres-orchestrator pg_isready -U postgres
+```
+
+### MinIO Bucket Not Created
+
+Check the minio-init service logs:
+```bash
+docker compose logs minio-init
+```
+
+Manually create the bucket:
+```bash
+docker compose exec minio mc alias set local http://localhost:9000 minioadmin MINIO_PASSWORD
+docker compose exec minio mc mb local/opentaco
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Configuration Reference" icon="gear" href="/self-hosting/configuration">
+    Complete environment variable reference
+  </Card>
+  <Card title="Kubernetes Deployment" icon="dharmachakra" href="/self-hosting/kubernetes">
+    Scale up with Kubernetes
+  </Card>
+</CardGroup>

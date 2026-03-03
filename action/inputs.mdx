@@ -1,0 +1,428 @@
+---
+title: Action Inputs
+description: Complete reference for all Digger GitHub Action inputs
+---
+
+The Digger GitHub Action accepts numerous inputs to configure behavior across cloud providers, IaC tools, caching, and more.
+
+## Development & Testing
+
+<ParamField path="local-dev-mode" type="string" default="false">
+  Run Digger for local development. Set to `"true"` to use a locally compiled binary.
+</ParamField>
+
+<ParamField path="local-dev-cli-path" type="string" default="./digger">
+  Absolute path to the compiled Digger CLI on the self-hosted runner. Only used when `local-dev-mode` is `"true"`.
+</ParamField>
+
+<ParamField path="ee" type="string" default="false">
+  Use the Enterprise Edition CLI. Set to `"true"` to enable.
+</ParamField>
+
+<ParamField path="fips" type="string" default="false">
+  Build with FIPS 140 standard compliance. Set to `"true"` to enable.
+</ParamField>
+
+## AWS Configuration
+
+<ParamField path="setup-aws" type="string" default="false" required>
+  Enable AWS setup and authentication. Set to `"true"` to configure AWS credentials.
+</ParamField>
+
+<ParamField path="aws-access-key-id" type="string">
+  AWS access key ID for authentication. Used for IAM user-based authentication.
+</ParamField>
+
+<ParamField path="aws-secret-access-key" type="string">
+  AWS secret access key for authentication. Used for IAM user-based authentication.
+</ParamField>
+
+<ParamField path="aws-role-to-assume" type="string">
+  ARN of AWS IAM role to assume using OIDC. Mutually exclusive with access key authentication.
+</ParamField>
+
+<ParamField path="aws-web-identity-token-file" type="string">
+  Location of the Web Identity Token File for assuming a role using OIDC.
+</ParamField>
+
+<ParamField path="aws-region" type="string" default="us-east-1">
+  AWS region for operations.
+</ParamField>
+
+<ParamField path="aws-role-duration-seconds" type="number" default="3600">
+  AWS role duration in seconds. Acceptable values range from 15 minutes (900 seconds) to 12 hours (43200 seconds).
+</ParamField>
+
+## Google Cloud Configuration
+
+<ParamField path="setup-google-cloud" type="string" default="false" required>
+  Enable Google Cloud setup and authentication. Set to `"true"` to configure GCP credentials.
+</ParamField>
+
+<ParamField path="google-auth-credentials" type="string">
+  Service account key used for Google auth. Mutually exclusive with `google-workload-identity-provider`.
+</ParamField>
+
+<ParamField path="google-workload-identity-provider" type="string">
+  Workload identity provider for Google OIDC auth. Mutually exclusive with `google-auth-credentials`.
+</ParamField>
+
+<ParamField path="google-workload-identity-provider-audience" type="string">
+  The `audience` parameter configured in Google's Workload Identity Provider. Required when using `google-workload-identity-provider`.
+</ParamField>
+
+<ParamField path="google-service-account" type="string">
+  Service account to use with Workload Identity Federation. Required when `google-workload-identity-provider` is specified.
+</ParamField>
+
+<ParamField path="google-lock-bucket" type="string">
+  The GCP bucket to use for state locks.
+</ParamField>
+
+## Azure Configuration
+
+<ParamField path="setup-azure" type="string" default="false" required>
+  Enable Azure setup and authentication. Set to `"true"` to configure Azure credentials.
+</ParamField>
+
+<ParamField path="azure-client-id" type="string">
+  Azure Client ID for OIDC authentication.
+</ParamField>
+
+<ParamField path="azure-tenant-id" type="string">
+  Azure AD tenant ID of your organization.
+</ParamField>
+
+<ParamField path="azure-subscription-id" type="string">
+  Azure subscription ID to use.
+</ParamField>
+
+## IaC Tool Setup
+
+### Terraform
+
+<ParamField path="setup-terraform" type="string" default="false">
+  Install and configure Terraform. Set to `"true"` to enable.
+</ParamField>
+
+<ParamField path="terraform-version" type="string" default="v1.5.5">
+  Terraform version to install.
+</ParamField>
+
+<ParamField path="terraform-tfe-token" type="string" default="">
+  CLI credentials token for Terraform Cloud/Enterprise.
+</ParamField>
+
+<ParamField path="terraform-tfe-hostname" type="string" default="">
+  CLI hostname for Terraform Cloud/Enterprise authentication.
+</ParamField>
+
+### OpenTofu
+
+<ParamField path="setup-opentofu" type="string" default="false">
+  Install and configure OpenTofu. Set to `"true"` to enable.
+</ParamField>
+
+<ParamField path="opentofu-version" type="string" default="v1.6.1">
+  OpenTofu version to install.
+</ParamField>
+
+<ParamField path="opentofu-tfe-token" type="string" default="">
+  CLI credentials token for OpenTofu Cloud/Enterprise.
+</ParamField>
+
+<ParamField path="opentofu-tfe-hostname" type="string" default="">
+  CLI hostname for OpenTofu Cloud/Enterprise authentication.
+</ParamField>
+
+### Terragrunt
+
+<ParamField path="setup-terragrunt" type="string" default="false">
+  Install and configure Terragrunt. Set to `"true"` to enable.
+</ParamField>
+
+<ParamField path="terragrunt-version" type="string" default="v0.73.7">
+  Terragrunt version to install.
+</ParamField>
+
+### Pulumi
+
+<ParamField path="setup-pulumi" type="string" default="false">
+  Install and configure Pulumi. Set to `"true"` to enable.
+</ParamField>
+
+<ParamField path="pulumi-version" type="string" default="v3.3.0">
+  Pulumi version to install.
+</ParamField>
+
+### tfenv
+
+<ParamField path="setup-tfenv" type="string" default="false">
+  Install tfenv for managing multiple Terraform versions. Set to `"true"` to enable.
+</ParamField>
+
+### Checkov
+
+<ParamField path="setup-checkov" type="string" default="false">
+  Install Checkov for security and compliance scanning. Set to `"true"` to enable.
+</ParamField>
+
+<ParamField path="checkov-version" type="string" default="3.2.22">
+  Checkov version to install.
+</ParamField>
+
+## Repository & Workflow Configuration
+
+<ParamField path="configure-checkout" type="string" default="true">
+  Configure repository checkout. Set to `"false"` to skip checkout (beware: this will overwrite any changes in the working directory).
+</ParamField>
+
+## Plan Storage Configuration
+
+<ParamField path="upload-plan-destination" type="string">
+  Destination to upload Terraform plans. Supported values: `aws`, `azure`, `gcp`, `github`.
+</ParamField>
+
+### AWS S3 Plan Storage
+
+<ParamField path="upload-plan-destination-s3-bucket" type="string">
+  Name of the S3 bucket for plan storage. Required when `upload-plan-destination` is `aws`.
+</ParamField>
+
+<ParamField path="upload-plan-destination-s3-encryption-enabled" type="string" default="false">
+  Enable encryption for S3 bucket storage.
+</ParamField>
+
+<ParamField path="upload-plan-destination-s3-encryption-type" type="string" default="AES256">
+  Encryption type for S3 bucket. Options: `AES256` or `KMS`.
+</ParamField>
+
+<ParamField path="upload-plan-destination-s3-encryption-kms-key-id" type="string">
+  KMS key ID for encryption. Required when `upload-plan-destination-s3-encryption-type` is `KMS`.
+</ParamField>
+
+### Azure Blob Plan Storage
+
+<ParamField path="upload-plan-destination-azure-container" type="string">
+  Name of the Azure storage container for plan storage. Required when `upload-plan-destination` is `azure`.
+</ParamField>
+
+<ParamField path="upload-plan-destination-azure-storage-account" type="string">
+  Name of the Azure storage account. Required when `upload-plan-destination` is `azure`.
+</ParamField>
+
+### GCP Bucket Plan Storage
+
+<ParamField path="upload-plan-destination-gcp-bucket" type="string">
+  Name of the GCP bucket for plan storage. Required when `upload-plan-destination` is `gcp`.
+</ParamField>
+
+## Digger Configuration
+
+<ParamField path="digger-filename" type="string">
+  Alternative Digger configuration file name (instead of the default `digger.yml`).
+</ParamField>
+
+<ParamField path="digger-private-key" type="string">
+  Digger private key for Digger Team and Digger Next.
+</ParamField>
+
+<ParamField path="digger-token" type="string">
+  Authentication token for Digger Cloud.
+</ParamField>
+
+<ParamField path="digger-hostname" type="string" default="https://cloud.digger.dev">
+  Digger Cloud hostname.
+</ParamField>
+
+<ParamField path="digger-organisation" type="string">
+  Name of your Digger organization.
+</ParamField>
+
+<ParamField path="digger-version" type="string" default="">
+  Pre-compiled version of Digger CLI to install. Must correspond to a valid release tag (vX.Y.Z). Overrides the version derived from `github.action_ref`.
+</ParamField>
+
+<ParamField path="digger-os" type="string" default="Linux">
+  OS variant of the Digger CLI to install. Valid values: `windows`, `linux`, `darwin`, `freebsd`.
+</ParamField>
+
+<ParamField path="digger-arch" type="string" default="X64">
+  Architecture of the Digger CLI to install. Valid values: `amd64`, `arm64`, `386`.
+</ParamField>
+
+<ParamField path="digger-spec" type="string" default="">
+  The spec to pass to Digger CLI (orchestrator mode only).
+</ParamField>
+
+## Locking Configuration
+
+<ParamField path="disable-locking" type="string" default="false">
+  Disable state locking. **Deprecated**: Use `pr_locks` in `digger.yml` instead.
+</ParamField>
+
+## Reporting Configuration
+
+<ParamField path="post-plans-as-one-comment" type="string" default="false">
+  Post all plans as a single consolidated comment.
+</ParamField>
+
+<ParamField path="reporting-strategy" type="string" default="comments_per_run">
+  Comment reporting strategy. Options: `comments_per_run`, `latest_run_comment`. Other values default to original behavior of multiple comments.
+</ParamField>
+
+## Execution Mode
+
+<ParamField path="mode" type="string" default="">
+  Execution mode. Options: `manual`, `drift-detection`, or empty for standard PR-based operation.
+</ParamField>
+
+<ParamField path="no-backend" type="string" default="false">
+  Run CLI-only mode without an orchestrator backend.
+</ParamField>
+
+<ParamField path="command" type="string" default="">
+  Digger command to run in manual mode. Example: `digger plan`, `digger apply`.
+</ParamField>
+
+<ParamField path="project" type="string" default="">
+  Project name for Digger to run in manual mode.
+</ParamField>
+
+## Drift Detection
+
+<ParamField path="drift-detection-slack-notification-url" type="string" default="">
+  Slack webhook URL for drift detection notifications.
+</ParamField>
+
+<ParamField path="drift-detection-advanced-slack-notification-url" type="string" default="">
+  Slack webhook URL for advanced drift detection notifications (Enterprise Edition only).
+</ParamField>
+
+## Caching
+
+### GitHub Actions Cache
+
+<ParamField path="cache-dependencies" type="string" default="false">
+  Leverage actions/cache to cache dependencies and speed up execution.
+</ParamField>
+
+<ParamField path="terraform-cache-dir" type="string" default="">
+  Override the Terraform cache directory. Defaults to `${github.workspace}/cache`.
+</ParamField>
+
+### S3 Cache
+
+<ParamField path="cache-dependencies-s3" type="string" default="false">
+  Use S3 for caching Terraform/Terragrunt dependencies.
+</ParamField>
+
+<ParamField path="cache-dependencies-s3-bucket" type="string" default="">
+  S3 bucket name for caching (without the `s3://` prefix). Example: `mybucket`.
+</ParamField>
+
+<ParamField path="cache-dependencies-s3-bucket-prefix" type="string" default="">
+  S3 bucket prefix for caching. Example: `cache`.
+</ParamField>
+
+<ParamField path="cache-dependencies-s3-region" type="string" default="us-east-1">
+  AWS region for S3 cache bucket.
+</ParamField>
+
+## Logging
+
+<ParamField path="log-level" type="string" default="INFO">
+  Log level for Digger CLI. Valid values: `DEBUG`, `INFO`, `WARN`, `ERROR`.
+</ParamField>
+
+## Usage Examples
+
+### Basic Usage with AWS
+
+```yaml
+- uses: diggerhq/digger@vX.Y.Z
+  with:
+    setup-aws: "true"
+    aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+    aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+    aws-region: us-west-2
+    setup-terraform: "true"
+    terraform-version: v1.5.5
+    digger-token: ${{ secrets.DIGGER_TOKEN }}
+```
+
+### AWS with OIDC Authentication
+
+```yaml
+- uses: diggerhq/digger@vX.Y.Z
+  with:
+    setup-aws: "true"
+    aws-role-to-assume: arn:aws:iam::123456789012:role/GitHubActionsRole
+    aws-region: us-east-1
+    setup-terraform: "true"
+```
+
+### Google Cloud with Workload Identity
+
+```yaml
+- uses: diggerhq/digger@vX.Y.Z
+  with:
+    setup-google-cloud: "true"
+    google-workload-identity-provider: projects/123/locations/global/workloadIdentityPools/my-pool/providers/my-provider
+    google-service-account: my-service-account@project.iam.gserviceaccount.com
+    setup-terraform: "true"
+```
+
+### Multi-Cloud with OpenTofu
+
+```yaml
+- uses: diggerhq/digger@vX.Y.Z
+  with:
+    setup-aws: "true"
+    aws-role-to-assume: ${{ secrets.AWS_ROLE }}
+    aws-region: us-east-1
+    setup-google-cloud: "true"
+    google-auth-credentials: ${{ secrets.GCP_CREDENTIALS }}
+    setup-opentofu: "true"
+    opentofu-version: v1.6.1
+```
+
+### With Plan Storage and Caching
+
+```yaml
+- uses: diggerhq/digger@vX.Y.Z
+  with:
+    setup-aws: "true"
+    aws-role-to-assume: ${{ secrets.AWS_ROLE }}
+    setup-terraform: "true"
+    upload-plan-destination: aws
+    upload-plan-destination-s3-bucket: my-terraform-plans
+    upload-plan-destination-s3-encryption-enabled: "true"
+    upload-plan-destination-s3-encryption-type: KMS
+    upload-plan-destination-s3-encryption-kms-key-id: ${{ secrets.KMS_KEY_ID }}
+    cache-dependencies: "true"
+```
+
+### Drift Detection Mode
+
+```yaml
+- uses: diggerhq/digger@vX.Y.Z
+  with:
+    mode: drift-detection
+    setup-aws: "true"
+    aws-role-to-assume: ${{ secrets.AWS_ROLE }}
+    setup-terraform: "true"
+    drift-detection-slack-notification-url: ${{ secrets.SLACK_WEBHOOK }}
+```
+
+### Manual Mode
+
+```yaml
+- uses: diggerhq/digger@vX.Y.Z
+  with:
+    mode: manual
+    command: digger plan
+    project: my-infrastructure
+    no-backend: "true"
+    setup-terraform: "true"
+```

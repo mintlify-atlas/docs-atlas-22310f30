@@ -1,0 +1,179 @@
+---
+title: CLI Overview
+description: Learn how to use the Digger CLI for infrastructure orchestration
+---
+
+## Introduction
+
+The Digger CLI is an open source Infrastructure as Code (IaC) orchestration tool that automates Terraform workflows in CI/CD environments. It detects your CI platform, processes events, and executes Terraform commands with proper locking, reporting, and policy enforcement.
+
+## Installation
+
+The Digger CLI binary is typically installed in your CI/CD workflow. Refer to the [Quickstart](/quickstart) guide for installation instructions.
+
+## Command Structure
+
+```bash
+digger [command] [flags]
+```
+
+If no command is specified, Digger automatically runs the `default` command.
+
+## Available Commands
+
+### default
+
+The primary command that runs Digger in orchestrator mode or backendless CI mode.
+
+```bash
+digger default
+```
+
+See [default command](/cli/default) for detailed documentation.
+
+### run_spec
+
+Executes a Digger run specification provided as JSON.
+
+```bash
+digger run_spec --spec '{...}'
+```
+
+See [run_spec command](/cli/run-spec) for detailed documentation.
+
+## Environment Variables
+
+### Core Configuration
+
+<ParamField path="DIGGER_RUN_SPEC" type="string">
+  JSON-encoded run specification. When set, Digger runs in orchestrator mode using the provided spec.
+</ParamField>
+
+<ParamField path="DIGGER_HOSTNAME" type="string">
+  Hostname of the Digger backend API server.
+</ParamField>
+
+<ParamField path="DIGGER_TOKEN" type="string">
+  Authentication token for the Digger backend API.
+</ParamField>
+
+<ParamField path="DIGGER_ORGANISATION" type="string">
+  Organization name in the Digger backend.
+</ParamField>
+
+<ParamField path="NO_BACKEND" type="string">
+  When set to `"true"`, Digger runs in backendless mode with local locking.
+</ParamField>
+
+### Logging
+
+<ParamField path="DIGGER_LOG_LEVEL" type="string">
+  Log verbosity level. Options: `DEBUG`, `INFO`, `WARN`
+  
+  Default: `INFO`
+</ParamField>
+
+<ParamField path="DIGGER_OUT" type="string">
+  Path to the output log file for Digger run results.
+  
+  Default: `$RUNNER_TEMP/digger-out.log`
+</ParamField>
+
+### Reporting Strategy
+
+<ParamField path="REPORTING_STRATEGY" type="string">
+  Controls how Digger reports results to pull requests.
+  
+  Options:
+  - `comments_per_run` - Create a new comment for each run
+  - `latest_run_comment` - Update the latest comment with new results
+  - (default) - Create multiple comments as needed
+</ParamField>
+
+<ParamField path="ACCUMULATE_PLANS" type="string">
+  When set to `"true"`, accumulates plan outputs in a single comment (same as `comments_per_run`).
+</ParamField>
+
+### Telemetry
+
+<ParamField path="TELEMETRY" type="string">
+  Enable or disable anonymous telemetry collection.
+  
+  Default: `true` (can also be configured in `digger.yml`)
+</ParamField>
+
+## Exit Codes
+
+The Digger CLI uses specific exit codes to indicate different error conditions:
+
+| Exit Code | Meaning |
+|-----------|----------|
+| 0 | Success - No errors occurred |
+| 1 | Failed to read digger configuration |
+| 2 | Failed to create lock provider |
+| 3 | Failed to find auth token |
+| 4 | Failed to initialize CI context |
+| 5 | Reserved |
+| 6 | Failed to process CI event |
+| 7 | Failed to convert event to command |
+| 8 | Failed to execute command |
+| 10 | No CI detected (running outside supported CI environment) |
+
+## Supported CI Platforms
+
+Digger automatically detects the following CI platforms:
+
+- GitHub Actions
+- GitLab CI
+- Bitbucket Pipelines
+- Azure DevOps
+
+## Usage Modes
+
+### Orchestrator Mode
+
+When `DIGGER_RUN_SPEC` is set or a spec is provided to `run_spec`, Digger runs in orchestrator mode. This mode:
+
+- Receives job specifications from the Digger backend
+- Reports job status back to the backend
+- Supports distributed job execution
+- Enables advanced features like drift detection and policy enforcement
+
+### Backendless Mode
+
+When `NO_BACKEND="true"` is set, Digger runs without a backend connection. This mode:
+
+- Detects CI platform automatically
+- Processes CI events directly (e.g., pull request comments)
+- Uses local or configured lock providers
+- Reports results directly to VCS (GitHub, GitLab, etc.)
+
+## Examples
+
+### Basic GitHub Actions Usage
+
+```yaml
+- name: Run Digger
+  uses: diggerhq/digger@latest
+  env:
+    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    NO_BACKEND: "true"
+```
+
+### Orchestrator Mode with Backend
+
+```yaml
+- name: Run Digger
+  uses: diggerhq/digger@latest
+  with:
+    digger-spec: ${{ inputs.spec }}
+  env:
+    DIGGER_TOKEN: ${{ secrets.DIGGER_TOKEN }}
+    DIGGER_HOSTNAME: "app.digger.dev"
+```
+
+## Next Steps
+
+- [Default Command](/cli/default) - Learn about the main Digger command
+- [Run Spec Command](/cli/run-spec) - Execute custom run specifications
+- [Configuration](/configuration/overview) - Configure Digger for your infrastructure

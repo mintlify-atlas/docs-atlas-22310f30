@@ -1,0 +1,447 @@
+---
+title: "Terragrunt Configuration"
+description: "Configure Digger to work with Terragrunt projects and hierarchies"
+---
+
+Digger has native support for Terragrunt, including automatic project discovery, dependency management, and execution ordering.
+
+## Basic Terragrunt Setup
+
+### Manual Project Definition
+
+Define Terragrunt projects explicitly in `digger.yml`:
+
+```yaml
+projects:
+  - name: vpc
+    dir: terragrunt/vpc
+    terragrunt: true
+    workspace: production
+    workflow: default
+
+  - name: app
+    dir: terragrunt/app
+    terragrunt: true
+    workspace: production
+    depends_on:
+      - vpc
+```
+
+<ParamField path="terragrunt" type="boolean" required>
+  Set to `true` to mark this as a Terragrunt project.
+</ParamField>
+
+## Automatic Project Discovery
+
+Digger can automatically discover Terragrunt projects by scanning your repository:
+
+```yaml
+generate_projects:
+  terragrunt: true
+```
+
+This will:
+1. Find all directories containing `terragrunt.hcl` files
+2. Identify projects by looking for `include "root"` blocks
+3. Parse dependencies from `dependency` blocks
+4. Create projects automatically
+
+### Using Blocks for Terragrunt
+
+For more control, use blocks to define where to search:
+
+```yaml
+generate_projects:
+  blocks:
+    - terragrunt: true
+      root_dir: "infrastructure/terragrunt"
+      workflow: terragrunt-workflow
+```
+
+<ParamField path="root_dir" type="string" required>
+  Root directory to search for Terragrunt projects.
+</ParamField>
+
+<ParamField path="workflow" type="string" default="default">
+  Workflow to assign to discovered projects.
+</ParamField>
+
+## Terragrunt Parsing Configuration
+
+Fine-tune how Digger parses and discovers Terragrunt projects:
+
+```yaml
+generate_projects:
+  blocks:
+    - terragrunt: true
+      root_dir: "infrastructure/terragrunt"
+      terragrunt_parsing:
+        autoPlan: true
+        autoMerge: false
+        parallel: true
+        cascadeDependencies: true
+        createProjectName: true
+        createWorkspace: false
+        ignoreDependencyBlocks: false
+        ignoreParentTerragrunt: true
+        defaultWorkflow: terragrunt
+        defaultApplyRequirements:
+          - approved
+          - mergeable
+```
+
+### Parsing Options
+
+<ParamField path="autoPlan" type="boolean" default="false">
+  Automatically run plan when projects are discovered.
+</ParamField>
+
+<ParamField path="autoMerge" type="boolean" default="false">
+  Automatically merge PRs after successful apply.
+</ParamField>
+
+<ParamField path="parallel" type="boolean" default="true">
+  Enable parallel execution of independent projects.
+</ParamField>
+
+<ParamField path="cascadeDependencies" type="boolean" default="true">
+  Cascade dependencies through the entire dependency tree.
+</ParamField>
+
+<ParamField path="createProjectName" type="boolean" default="false">
+  Auto-generate project names from directory structure.
+</ParamField>
+
+<ParamField path="createWorkspace" type="boolean" default="false">
+  Auto-create Terraform workspaces based on directory names.
+</ParamField>
+
+<ParamField path="projectAliasDelimiter" type="string" default="_">
+  Delimiter to use when generating project names/aliases.
+</ParamField>
+
+<ParamField path="ignoreDependencyBlocks" type="boolean" default="false">
+  Ignore `dependency` blocks in terragrunt.hcl files.
+</ParamField>
+
+<ParamField path="ignoreParentTerragrunt" type="boolean" default="true">
+  Ignore parent terragrunt.hcl files during parsing.
+</ParamField>
+
+<ParamField path="defaultWorkflow" type="string" default="default">
+  Default workflow to assign to discovered projects.
+</ParamField>
+
+<ParamField path="defaultTerraformVersion" type="string">
+  Default Terraform version for discovered projects.
+</ParamField>
+
+<ParamField path="defaultApplyRequirements" type="array">
+  Default apply requirements for all discovered projects.
+</ParamField>
+
+<ParamField path="executionOrderGroups" type="boolean" default="false">
+  Use execution order groups from Terragrunt.
+</ParamField>
+
+<ParamField path="createHclProjectChilds" type="boolean" default="false">
+  Create projects for HCL child modules.
+</ParamField>
+
+<ParamField path="createHclProjectExternalChilds" type="boolean" default="true">
+  Create projects for external HCL child modules.
+</ParamField>
+
+<ParamField path="useProjectMarkers" type="boolean" default="false">
+  Use project markers to identify Terragrunt projects.
+</ParamField>
+
+<ParamField path="triggerProjectsFromDirOnly" type="boolean" default="false">
+  Only trigger projects when files in their directory change (not dependencies).
+</ParamField>
+
+<ParamField path="dependsOnOrdering" type="boolean" default="false">
+  Use `depends_on` for execution ordering instead of layers.
+</ParamField>
+
+<ParamField path="filterPaths" type="array">
+  List of paths to filter during discovery (for incremental updates).
+</ParamField>
+
+<ParamField path="gitRoot" type="string">
+  Custom git root path if different from working directory.
+</ParamField>
+
+<ParamField path="workflow_file" type="string">
+  External workflow file to use for all discovered projects.
+</ParamField>
+
+## AWS Role Assumption
+
+Configure AWS role assumption for Terragrunt projects:
+
+```yaml
+generate_projects:
+  blocks:
+    - terragrunt: true
+      root_dir: "infrastructure/terragrunt"
+      aws_role_to_assume:
+        state: arn:aws:iam::123456789:role/terraform-state
+        command: arn:aws:iam::123456789:role/terraform-exec
+        aws_role_region: us-east-1
+```
+
+Or with AWS Cognito OIDC:
+
+```yaml
+generate_projects:
+  blocks:
+    - terragrunt: true
+      root_dir: "infrastructure/terragrunt"
+      aws_cognito_oidc:
+        aws_account_id: "123456789"
+        cognito_identity_pool_id: us-east-1:pool-id
+        aws_region: us-east-1
+        session_duration: 3600
+```
+
+## Dependency Management
+
+Digger automatically parses Terragrunt dependencies from your `terragrunt.hcl` files:
+
+```hcl
+# terragrunt/app/terragrunt.hcl
+dependency "vpc" {
+  config_path = "../vpc"
+}
+
+includes "root" {
+  path = find_in_parent_folders()
+}
+```
+
+This creates an implicit dependency, ensuring VPC is planned/applied before the app.
+
+### Dependency Configuration
+
+Control dependency behavior at the global level:
+
+```yaml
+dependency_configuration:
+  mode: soft  # or "hard"
+
+generate_projects:
+  blocks:
+    - terragrunt: true
+      root_dir: "infrastructure/terragrunt"
+      terragrunt_parsing:
+        cascadeDependencies: true
+        ignoreDependencyBlocks: false
+```
+
+- **Hard mode**: Always execute dependencies, even if unchanged
+- **Soft mode**: Skip unchanged dependencies
+
+## Execution Ordering with Layers
+
+Terragrunt projects can be organized into execution layers:
+
+```yaml
+respect_layers: true
+
+generate_projects:
+  blocks:
+    - terragrunt: true
+      root_dir: "infrastructure/terragrunt"
+      terragrunt_parsing:
+        executionOrderGroups: true
+```
+
+Projects will be grouped by their execution order and run sequentially by layer but in parallel within each layer.
+
+## Multiple Terragrunt Roots
+
+Manage multiple Terragrunt hierarchies:
+
+```yaml
+generate_projects:
+  blocks:
+    - block_name: production
+      terragrunt: true
+      root_dir: "terragrunt/production"
+      workflow: production
+      terragrunt_parsing:
+        defaultWorkflow: production
+    
+    - block_name: staging
+      terragrunt: true
+      root_dir: "terragrunt/staging"
+      workflow: staging
+      terragrunt_parsing:
+        defaultWorkflow: staging
+```
+
+## Include/Exclude Patterns
+
+Filter which Terragrunt projects are managed:
+
+```yaml
+generate_projects:
+  blocks:
+    - terragrunt: true
+      root_dir: "infrastructure/terragrunt"
+      include_patterns:
+        - "**/production/**"
+      exclude_patterns:
+        - "**/test/**"
+        - "**/dev/**"
+```
+
+## GitHub Actions Setup
+
+Install Terragrunt in your GitHub Actions workflow:
+
+```yaml
+name: Digger Terragrunt
+
+on:
+  pull_request:
+    branches: [main]
+  issue_comment:
+    types: [created]
+
+jobs:
+  digger:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    
+    steps:
+      - uses: actions/checkout@v4
+      
+      - uses: diggerhq/digger@latest
+        with:
+          setup-terraform: true
+          terraform-version: v1.5.5
+          setup-terragrunt: true
+          terragrunt-version: v0.73.7
+          cache-dependencies: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+## Provider Caching
+
+Enable provider caching for faster Terragrunt runs:
+
+```yaml
+- uses: diggerhq/digger@latest
+  with:
+    setup-terragrunt: true
+    cache-dependencies: true
+  env:
+    TERRAGRUNT_PROVIDER_CACHE_DIR: ${{ github.workspace }}/cache
+    TERRAGRUNT_PROVIDER_CACHE: "1"
+```
+
+Or use S3 for caching:
+
+```yaml
+- uses: diggerhq/digger@latest
+  with:
+    setup-terragrunt: true
+    cache-dependencies-s3: true
+    cache-dependencies-s3-bucket: terragrunt-cache
+    cache-dependencies-s3-region: us-east-1
+```
+
+## Complete Example
+
+```yaml
+# digger.yml
+auto_merge: false
+respect_layers: true
+telemetry: true
+
+dependency_configuration:
+  mode: soft
+
+generate_projects:
+  blocks:
+    - block_name: production-infra
+      terragrunt: true
+      root_dir: "infrastructure/production"
+      workflow: production
+      include_patterns:
+        - "**/terragrunt.hcl"
+      exclude_patterns:
+        - "**/test/**"
+      aws_role_to_assume:
+        state: arn:aws:iam::123456789:role/terraform-state
+        command: arn:aws:iam::123456789:role/terraform-exec
+        aws_role_region: us-east-1
+      terragrunt_parsing:
+        autoPlan: true
+        parallel: true
+        cascadeDependencies: true
+        createProjectName: true
+        defaultWorkflow: production
+        defaultApplyRequirements:
+          - approved
+          - mergeable
+        executionOrderGroups: true
+        ignoreParentTerragrunt: true
+
+workflows:
+  production:
+    plan:
+      steps:
+        - init:
+            extra_args: ["-upgrade"]
+        - run: terragrunt run-all plan
+          shell: bash
+    apply:
+      steps:
+        - init
+        - run: terragrunt run-all apply -auto-approve
+          shell: bash
+    workflow_configuration:
+      on_pull_request_pushed: ["digger plan"]
+      on_pull_request_closed: ["digger unlock"]
+      on_commit_to_default: ["digger unlock"]
+```
+
+## Troubleshooting
+
+### Projects Not Discovered
+
+Ensure your `terragrunt.hcl` files contain:
+
+```hcl
+include "root" {
+  path = find_in_parent_folders()
+}
+```
+
+Digger looks for this pattern to identify Terragrunt projects.
+
+### Wrong Dependencies
+
+Check that dependency paths are correct:
+
+```hcl
+dependency "vpc" {
+  config_path = "../vpc"  # Relative path to dependency
+}
+```
+
+### Enable Debug Logging
+
+Set `DIGGER_LOG_LEVEL=DEBUG` to see detailed parsing information:
+
+```yaml
+env:
+  DIGGER_LOG_LEVEL: DEBUG
+```

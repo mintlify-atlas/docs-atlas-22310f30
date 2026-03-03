@@ -1,0 +1,361 @@
+---
+title: Private runners
+description: Run Terraform operations on your own infrastructure using your existing CI runners
+---
+
+Digger runs Terraform natively in your CI pipeline, which means you're already using private runners by default. This eliminates the need for third-party compute infrastructure and keeps your credentials secure.
+
+## Why private runners?
+
+Unlike SaaS TACOS solutions that require sending your cloud credentials to a third-party service, Digger:
+
+- **Runs in your CI** - Uses GitHub Actions runners, GitLab Runners, or other CI compute
+- **No credential sharing** - Cloud credentials stay in your CI environment
+- **Customizable environment** - Install any tools, use any Docker images
+- **Cost effective** - No additional compute costs beyond your existing CI
+
+<Note>
+With Digger, "private runners" isn't a special feature—it's the default behavior. You control the compute environment completely.
+</Note>
+
+## How it works
+
+<Steps>
+  <Step title="Event triggered">
+    Pull request event or comment triggers workflow
+  </Step>
+  
+  <Step title="Runner allocated">
+    Your CI system allocates a runner (GitHub Actions, GitLab Runner, etc.)
+  </Step>
+  
+  <Step title="Digger CLI runs">
+    Digger CLI executes on your runner with your environment
+  </Step>
+  
+  <Step title="Terraform executes">
+    Terraform runs with credentials from your runner environment
+  </Step>
+  
+  <Step title="Results reported">
+    Output posted back to PR comment
+  </Step>
+</Steps>
+
+## Runner types
+
+Digger works with any CI runner:
+
+<Tabs>
+  <Tab title="GitHub Actions">
+    ```yaml
+    name: Digger Workflow
+    on:
+      workflow_dispatch:
+      
+    jobs:
+      digger:
+        runs-on: ubuntu-latest  # GitHub-hosted
+        # OR
+        runs-on: self-hosted    # Your own runner
+        
+        steps:
+          - uses: actions/checkout@v4
+          - uses: diggerhq/digger@latest
+            env:
+              AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+              AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+    ```
+  </Tab>
+  
+  <Tab title="Self-hosted GitHub Runner">
+    ```yaml
+    jobs:
+      digger:
+        runs-on: [self-hosted, linux, x64]
+        
+        steps:
+          - uses: actions/checkout@v4
+          - name: Run Digger
+            uses: diggerhq/digger@latest
+    ```
+    
+    Self-hosted runners can:
+    - Access private networks
+    - Have pre-installed tools
+    - Use instance profiles for AWS credentials
+    - Run on specific hardware
+  </Tab>
+  
+  <Tab title="GitLab Runner">
+    ```yaml
+    # .gitlab-ci.yml
+    digger:
+      stage: deploy
+      image: ghcr.io/diggerhq/digger:latest
+      tags:
+        - docker
+        - private  # Your runner tags
+      script:
+        - digger run
+    ```
+  </Tab>
+  
+  <Tab title="Custom CI">
+    Any CI system that can:
+    - Clone your repository
+    - Run Docker containers or shell scripts
+    - Post comments to your VCS
+    
+    Can run Digger on private runners.
+  </Tab>
+</Tabs>
+
+## Self-hosted runner setup
+
+### GitHub Actions self-hosted runner
+
+<Steps>
+  <Step title="Add runner to repository">
+    Go to repository Settings → Actions → Runners → New self-hosted runner
+  </Step>
+  
+  <Step title="Install on your infrastructure">
+    ```bash
+    # Download
+    mkdir actions-runner && cd actions-runner
+    curl -o actions-runner-linux-x64-2.311.0.tar.gz -L \
+      https://github.com/actions/runner/releases/download/v2.311.0/actions-runner-linux-x64-2.311.0.tar.gz
+    tar xzf ./actions-runner-linux-x64-2.311.0.tar.gz
+    
+    # Configure
+    ./config.sh --url https://github.com/myorg/myrepo --token TOKEN
+    
+    # Run
+    ./run.sh
+    ```
+  </Step>
+  
+  <Step title="Configure workflow to use runner">
+    ```yaml
+    jobs:
+      digger:
+        runs-on: self-hosted
+    ```
+  </Step>
+</Steps>
+
+## Environment customization
+
+### Custom Docker images
+
+```yaml
+jobs:
+  digger:
+    runs-on: ubuntu-latest
+    container:
+      image: myregistry/terraform-runner:latest
+      credentials:
+        username: ${{ secrets.REGISTRY_USERNAME }}
+        password: ${{ secrets.REGISTRY_PASSWORD }}
+```
+
+Your custom image can include:
+- Specific Terraform versions
+- Cloud CLIs (aws-cli, gcloud, az)
+- Policy tools (OPA, Conftest, Checkov)
+- Custom scripts and tools
+
+### Pre-installed tools
+
+On self-hosted runners:
+
+```bash
+# Install Terraform
+wget https://releases.hashicorp.com/terraform/1.6.0/terraform_1.6.0_linux_amd64.zip
+unzip terraform_1.6.0_linux_amd64.zip
+sudo mv terraform /usr/local/bin/
+
+# Install terragrunt
+wget https://github.com/gruntwork-io/terragrunt/releases/download/v0.53.0/terragrunt_linux_amd64
+sudo mv terragrunt_linux_amd64 /usr/local/bin/terragrunt
+sudo chmod +x /usr/local/bin/terragrunt
+
+# Install tools
+apt-get update && apt-get install -y \
+  aws-cli \
+  jq \
+  git
+```
+
+## Network access
+
+Self-hosted runners can access:
+
+- **Private networks** - VPCs, internal services
+- **Private registries** - Docker, artifact repositories
+- **Internal APIs** - Configuration services, secret managers
+- **Databases** - Direct database access for migrations
+
+```yaml
+jobs:
+  digger:
+    runs-on: [self-hosted, vpc-private]
+    steps:
+      - name: Access internal service
+        run: |
+          # Can reach internal-service.vpc.local
+          curl http://internal-service.vpc.local/config
+```
+
+## Credentials management
+
+### Instance profiles (AWS)
+
+Self-hosted runners on EC2 can use instance profiles:
+
+```yaml
+jobs:
+  digger:
+    runs-on: [self-hosted, aws]
+    steps:
+      - uses: diggerhq/digger@latest
+        # No credentials needed - uses instance profile
+```
+
+### Workload Identity (GCP)
+
+GKE-based runners can use Workload Identity:
+
+```yaml
+serviceAccount:
+  annotations:
+    iam.gke.io/gcp-service-account: terraform@project.iam.gserviceaccount.com
+```
+
+### Managed Identity (Azure)
+
+Azure VM runners can use Managed Identity:
+
+```yaml
+jobs:
+  digger:
+    runs-on: [self-hosted, azure]
+    steps:
+      - uses: azure/login@v1
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+```
+
+## Runner groups
+
+Organize runners for different purposes:
+
+```yaml
+jobs:
+  prod-apply:
+    runs-on: [self-hosted, production]
+    # Runs on production runner group
+    
+  dev-plan:
+    runs-on: [self-hosted, development]
+    # Runs on development runner group
+```
+
+## Performance optimization
+
+### Caching
+
+Cache Terraform providers and modules:
+
+```yaml
+- uses: actions/cache@v3
+  with:
+    path: |
+      ~/.terraform.d/plugin-cache
+      **/.terraform
+    key: terraform-${{ hashFiles('**/.terraform.lock.hcl') }}
+```
+
+See [caching strategies](/guides/caching-strategies) for more options.
+
+### Parallel execution
+
+Run multiple projects in parallel on different runners:
+
+```yaml
+jobs:
+  digger:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        project: [vpc, database, app]
+      max-parallel: 3
+```
+
+## Security considerations
+
+<CardGroup cols={2}>
+  <Card title="Isolated runners" icon="shield">
+    Use separate runner pools for production and development
+  </Card>
+  <Card title="Ephemeral runners" icon="rotate">
+    Use fresh runners for each job to prevent state leakage
+  </Card>
+  <Card title="Least privilege" icon="key">
+    Grant runners minimum necessary IAM permissions
+  </Card>
+  <Card title="Audit logging" icon="clipboard-list">
+    Enable CloudTrail/equivalent for all runner actions
+  </Card>
+</CardGroup>
+
+## Monitoring
+
+Monitor runner health and usage:
+
+```yaml
+- name: Report runner metrics
+  run: |
+    echo "Runner: $RUNNER_NAME"
+    echo "Runner OS: $RUNNER_OS"
+    echo "Runner Arch: $RUNNER_ARCH"
+    df -h  # Disk usage
+    free -h  # Memory usage
+```
+
+## Comparison with SaaS TACOS
+
+| Aspect | Digger (Private Runners) | SaaS TACOS |
+|--------|-------------------------|------------|
+| Credentials | Stay in your CI | Sent to third party |
+| Compute | Your infrastructure | Vendor's infrastructure |
+| Customization | Full control | Limited |
+| Network access | Your network | Vendor's network |
+| Cost | CI costs only | CI + TACOS costs |
+| Compliance | Your policies | Vendor's policies |
+
+## Best practices
+
+1. **Use runner labels** - Tag runners by environment, region, or purpose
+2. **Monitor resource usage** - Track CPU, memory, disk for capacity planning
+3. **Automate runner deployment** - Use IaC to manage runner infrastructure
+4. **Rotate runners regularly** - Use ephemeral runners or rebuild periodically
+5. **Implement runner pools** - Separate production from non-production runners
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="GitHub Actions setup" icon="github" href="/setup/github-actions">
+    Configure GitHub Actions runners
+  </Card>
+  <Card title="Caching strategies" icon="database" href="/guides/caching-strategies">
+    Optimize runner performance
+  </Card>
+  <Card title="Security" icon="lock" href="/self-hosting/configuration">
+    Secure your runner environment
+  </Card>
+  <Card title="Monitoring" icon="chart-line" href="/self-hosting/overview">
+    Monitor runner metrics
+  </Card>
+</CardGroup>

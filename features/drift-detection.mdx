@@ -1,0 +1,296 @@
+---
+title: Drift detection
+description: Automatically detect and remediate infrastructure drift between your Terraform state and actual cloud resources
+---
+
+Drift detection continuously monitors your infrastructure to identify when actual cloud resources diverge from your Terraform state, helping you maintain infrastructure consistency.
+
+## What is drift?
+
+Drift occurs when:
+- Resources are modified directly in the cloud console
+- External tools or scripts change resources
+- Manual emergency fixes are applied
+- Terraform state becomes out of sync with reality
+
+<Warning>
+Undetected drift can cause unexpected behavior during Terraform operations and make infrastructure unpredictable.
+</Warning>
+
+## How it works
+
+Digger's drift detection:
+
+1. **Scheduled runs** - Executes `terraform plan -detailed-exitcode` on a schedule
+2. **Compares state** - Checks if plan shows any changes
+3. **Detects drift** - Exit code 2 indicates drift detected
+4. **Creates notification** - Sends alert via configured channels
+5. **Tracks history** - Stores detection runs in database
+
+<Steps>
+  <Step title="Enable drift detection">
+    Configure drift detection in your `digger.yml`:
+    
+    ```yaml
+    drift_detection:
+      enabled: true
+      schedule: "0 */6 * * *"  # Every 6 hours
+    ```
+  </Step>
+  
+  <Step title="Configure notifications">
+    Set up Slack notifications:
+    
+    ```yaml
+    drift_detection:
+      enabled: true
+      slack_webhook_url: "https://hooks.slack.com/services/YOUR/WEBHOOK/URL"
+      slack_channel: "#infrastructure-alerts"
+    ```
+  </Step>
+  
+  <Step title="Set up scheduled workflow">
+    Create a GitHub Actions workflow for drift detection:
+    
+    ```yaml
+    name: Drift Detection
+    on:
+      schedule:
+        - cron: '0 */6 * * *'  # Every 6 hours
+      workflow_dispatch:  # Manual trigger
+    
+    jobs:
+      drift:
+        runs-on: ubuntu-latest
+        steps:
+          - uses: actions/checkout@v4
+          - uses: diggerhq/digger@latest
+            with:
+              mode: 'drift-detection'
+            env:
+              GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              DIGGER_TOKEN: ${{ secrets.DIGGER_TOKEN }}
+    ```
+  </Step>
+</Steps>
+
+## Detection run tracking
+
+Digger tracks detection runs in the backend database:
+
+```go
+// Drift detection run status
+type DetectionRun struct {
+    ID           string
+    ProjectID    string
+    Status       string  // "running", "completed", "failed"
+    DriftFound   bool
+    StartedAt    time.Time
+    CompletedAt  *time.Time
+    Output       string
+}
+```
+
+## Exit codes
+
+Terraform's plan exit codes indicate drift:
+
+| Exit Code | Meaning | Action |
+|-----------|---------|--------|
+| 0 | No changes | No drift detected |
+| 1 | Error | Investigation required |
+| 2 | Changes found | Drift detected |
+
+```bash
+# Drift detection uses -detailed-exitcode flag
+terraform plan -detailed-exitcode
+```
+
+## Notification channels
+
+### Slack notifications
+
+Send drift alerts to Slack:
+
+```yaml
+drift_detection:
+  enabled: true
+  slack_webhook_url: ${{ secrets.SLACK_WEBHOOK }}
+  slack_channel: "#drift-alerts"
+  slack_notification_template: |
+    🚨 Drift detected in project: {{.ProjectName}}
+    Environment: {{.Environment}}
+    Detected at: {{.Timestamp}}
+```
+
+### GitHub Issues
+
+Automatically create GitHub issues when drift is detected:
+
+```yaml
+drift_detection:
+  enabled: true
+  create_github_issue: true
+  github_issue_labels:
+    - drift
+    - infrastructure
+  github_issue_assignees:
+    - infrastructure-team
+```
+
+## Scoping projects
+
+Detect drift for specific projects:
+
+```yaml
+drift_detection:
+  enabled: true
+  projects:
+    - prod-vpc
+    - prod-database
+    - staging-*  # Wildcard pattern
+  exclude_projects:
+    - dev-*
+```
+
+## Remediation workflows
+
+### Automatic remediation
+
+Automatically apply fixes for approved drift:
+
+```yaml
+drift_detection:
+  enabled: true
+  auto_remediate: true
+  auto_remediate_filter:
+    - "aws_tags"  # Only auto-fix tag changes
+```
+
+<Warning>
+Use automatic remediation carefully. Always test in non-production environments first.
+</Warning>
+
+### Manual remediation
+
+Create PR with drift fixes:
+
+```yaml
+drift_detection:
+  enabled: true
+  create_remediation_pr: true
+  remediation_pr_labels:
+    - drift-fix
+    - auto-generated
+```
+
+## Backendless mode
+
+Run drift detection without the Digger orchestrator:
+
+```yaml
+name: Drift Detection (Backendless)
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: diggerhq/digger@latest
+        env:
+          NO_BACKEND: "true"
+          DRIFT_DETECTION: "true"
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK }}
+```
+
+See [backendless drift detection](/guides/drift-detection-backendless) for details.
+
+## Monitoring and history
+
+View drift detection history through the UI or API:
+
+```bash
+# Get drift detection runs for a project
+curl -X GET \
+  https://api.digger.dev/api/projects/{project_id}/drift-runs \
+  -H 'Authorization: Bearer YOUR_TOKEN'
+```
+
+<Accordion title="Response example">
+```json
+{
+  "runs": [
+    {
+      "id": "run_123",
+      "project_id": "proj_456",
+      "status": "completed",
+      "drift_found": true,
+      "started_at": "2024-01-15T10:00:00Z",
+      "completed_at": "2024-01-15T10:05:32Z",
+      "changes_summary": {
+        "add": 0,
+        "change": 3,
+        "destroy": 0
+      }
+    }
+  ]
+}
+```
+</Accordion>
+
+## Best practices
+
+<CardGroup cols={2}>
+  <Card title="Set appropriate frequency" icon="clock">
+    Balance detection speed with CI costs. Start with 6-12 hour intervals.
+  </Card>
+  <Card title="Scope carefully" icon="crosshairs">
+    Focus on critical infrastructure first (production, shared services).
+  </Card>
+  <Card title="Test notifications" icon="bell">
+    Verify alert channels work before enabling in production.
+  </Card>
+  <Card title="Document exceptions" icon="file-lines">
+    Some drift may be expected (auto-scaling, ephemeral resources).
+  </Card>
+</CardGroup>
+
+## Troubleshooting
+
+<Accordion title="Drift detection not running">
+  Check:
+  - Schedule cron expression is valid
+  - Workflow file is in `.github/workflows/`
+  - Repository has required secrets configured
+  - GitHub Actions are enabled for repository
+</Accordion>
+
+<Accordion title="False positives">
+  Common causes:
+  - Computed values that change frequently
+  - Timestamps or auto-generated IDs
+  - Ordering differences in lists
+  
+  Solution: Use lifecycle ignore_changes for these attributes.
+</Accordion>
+
+<Accordion title="Notifications not sent">
+  Verify:
+  - Slack webhook URL is correct
+  - Channel exists and bot has access
+  - Network connectivity from CI environment
+</Accordion>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Slack setup" icon="slack" href="/guides/drift-slack-notifications">
+    Configure Slack notifications
+  </Card>
+  <Card title="Remediation" icon="wrench" href="/guides/drift-remediation">
+    Set up automated remediation
+  </Card>
+</CardGroup>

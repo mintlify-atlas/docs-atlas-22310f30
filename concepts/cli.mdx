@@ -1,0 +1,170 @@
+---
+title: "Digger CLI"
+description: "How the Digger CLI detects CI environments, runs Terraform commands, and executes workflows"
+---
+
+The Digger CLI is the core engine that executes Terraform operations. It automatically detects your CI environment and runs the appropriate commands based on your configuration.
+
+## CI Detection
+
+Digger automatically detects which CI platform you're running on by checking environment variables:
+
+```go
+func DetectCI() CIName {
+    if os.Getenv("GITHUB_ACTIONS") != "" {
+        return GitHub
+    }
+    if os.Getenv("GITLAB_CI") != "" {
+        return GitLab
+    }
+    if os.Getenv("BITBUCKET_BUILD_NUMBER") != "" {
+        return BitBucket
+    }
+    if os.Getenv("AZURE_CI") != "" {
+        return Azure
+    }
+    return None
+}
+```
+
+<Info>
+The CLI checks for specific environment variables set by each CI platform. If no CI is detected, it exits with code 10.
+</Info>
+
+## Supported CI Platforms
+
+Digger supports the following CI environments:
+
+- **GitHub Actions** - Detects via `GITHUB_ACTIONS` environment variable
+- **GitLab CI** - Detects via `GITLAB_CI` environment variable  
+- **Bitbucket Pipelines** - Detects via `BITBUCKET_BUILD_NUMBER` environment variable
+- **Azure DevOps** - Detects via `AZURE_CI` environment variable
+
+## Command Execution
+
+The CLI executes commands in this order:
+
+<Accordion title="1. Initialize CI Context">
+  The CLI reads environment variables and determines which CI platform is being used. This sets up the appropriate service clients for commenting on PRs and updating statuses.
+</Accordion>
+
+<Accordion title="2. Load Configuration">
+  Digger reads the `digger.yml` or `digger.yaml` file from your repository root. If not found, it uses default settings. The configuration defines projects, workflows, and automation rules.
+</Accordion>
+
+<Accordion title="3. Detect Impacted Projects">
+  Based on changed files in the PR, Digger determines which projects are affected using include/exclude patterns:
+
+  ```yaml
+  projects:
+    - name: production
+      dir: infrastructure/prod
+      include_patterns:
+        - "infrastructure/prod/**"
+      exclude_patterns:
+        - "**/*.md"
+  ```
+</Accordion>
+
+<Accordion title="4. Execute Workflow Steps">
+  For each impacted project, Digger runs the workflow stages (plan or apply) with the defined steps:
+
+  ```go
+  switch command {
+  case "digger plan":
+      planSummary, planPerformed, isNonEmptyPlan, plan, planJsonOutput, err := diggerExecutor.Plan()
+      // Validate plan with policies
+      // Report plan output to PR
+      
+  case "digger apply":
+      // Check if PR is merged/mergeable
+      // Validate plan and access policies
+      applySummary, applyPerformed, output, err := diggerExecutor.Apply()
+  }
+  ```
+</Accordion>
+
+## Exit Codes
+
+The CLI uses specific exit codes to indicate different failure modes:
+
+| Exit Code | Description |
+|-----------|-------------|
+| 0 | No errors |
+| 1 | Failed to read digger config |
+| 2 | Failed to create lock provider |
+| 3 | Failed to find auth token |
+| 4 | Failed to initialize CI context |
+| 6 | Failed to process CI event |
+| 7 | Failed to convert event to command |
+| 8 | Failed to execute command |
+| 10 | No CI detected |
+
+## IaC Tool Detection
+
+Digger supports multiple Infrastructure as Code tools. The executor is selected based on project configuration:
+
+```go
+if job.Terragrunt {
+    terraformExecutor = execution.Terragrunt{WorkingDir: projectPath}
+} else if job.OpenTofu {
+    terraformExecutor = execution.OpenTofu{WorkingDir: projectPath, Workspace: job.ProjectWorkspace}
+} else if job.Pulumi {
+    terraformExecutor = execution.Pulumi{WorkingDir: projectPath, Stack: job.ProjectWorkspace}
+} else {
+    terraformExecutor = execution.Terraform{WorkingDir: projectPath, Workspace: job.ProjectWorkspace}
+}
+```
+
+<Note>
+By default, Digger uses Terraform unless you specify `terragrunt: true`, `opentofu: true`, or `pulumi: true` in your project configuration.
+</Note>
+
+## Spec-Based Execution
+
+When triggered by the backend orchestrator, the CLI runs via a "spec" - a JSON specification that contains:
+
+- VCS information (repo, owner, PR number)
+- Job details (project, commands, commit SHA)
+- Backend API configuration
+- Lock provider settings
+- Policy settings
+
+```go
+func RunSpec(
+    spec spec.Spec,
+    vcsProvider spec.VCSProvider,
+    jobProvider spec.JobSpecProvider,
+    lockProvider spec.LockProvider,
+    reporterProvider spec.ReporterProvider,
+    backedProvider spec.BackendApiProvider,
+    policyProvider spec.SpecPolicyProvider,
+    PlanStorageProvider spec.PlanStorageProvider,
+    variablesProvider spec.VariablesProvider,
+    commentUpdaterProvider comment_summary.CommentUpdaterProvider,
+) error
+```
+
+<Info>
+The spec-based approach allows the backend to orchestrate multiple parallel jobs across different projects.
+</Info>
+
+## Environment Variable Support
+
+Digger supports setting environment variables at three levels:
+
+1. **State environment variables** - Used during `terraform init` for backend configuration
+2. **Command environment variables** - Used during `terraform plan/apply`
+3. **Run environment variables** - Set for the entire job execution
+
+```yaml
+workflows:
+  default:
+    env_vars:
+      state:
+        - name: AWS_REGION
+          value: us-east-1
+      commands:
+        - name: TF_VAR_environment
+          value_from: ENVIRONMENT
+```

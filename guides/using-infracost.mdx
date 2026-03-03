@@ -1,0 +1,500 @@
+---
+title: "Integrate Infracost for Cost Estimates"
+description: "Add cloud cost estimation to your Terraform pull requests with Infracost"
+---
+
+Infracost shows cloud cost estimates for Terraform projects directly in pull requests. It helps teams understand the cost impact of infrastructure changes before deployment, preventing budget surprises.
+
+## What Infracost Provides
+
+- **Cost breakdowns** - Detailed pricing for each resource
+- **Cost diffs** - Compare proposed changes against current baseline
+- **Multi-cloud support** - AWS, Azure, GCP pricing
+- **Real-time pricing data** - Updated hourly from cloud providers
+- **Budget alerts** - Set thresholds for cost increases
+
+## Prerequisites
+
+- Infracost API key (free tier available at [Infracost.io](https://www.infracost.io/))
+- Infracost CLI installed in your CI environment
+- Terraform projects with cloud resources (AWS, Azure, or GCP)
+
+<Steps>
+
+<Step title="Get Infracost API key">
+
+1. Visit [Infracost.io](https://www.infracost.io/) and sign up
+2. Navigate to **Organization Settings** → **API Keys**
+3. Generate a new API key
+4. Add it to your CI secrets:
+   - GitHub: Repository → Settings → Secrets → Actions → New secret
+   - Name: `INFRACOST_API_KEY`
+   - Value: Your API key
+</Step>
+
+<Step title="Install Infracost in CI">
+
+**GitHub Actions using official setup action:**
+
+```yaml
+name: Digger with Infracost
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  digger:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Setup Infracost
+        uses: infracost/actions/setup@v2
+        # See https://github.com/infracost/actions/tree/master/setup for options
+        # If you can't use this action, see Docker images at https://infracost.io/cicd
+        with:
+          api-key: ${{ secrets.INFRACOST_API_KEY }}
+      
+      - name: Run Digger
+        uses: diggerhq/digger@latest
+        with:
+          digger-token: ${{ secrets.DIGGER_TOKEN }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+**Manual installation:**
+
+```yaml
+steps:
+  - uses: actions/checkout@v4
+  
+  - name: Install Infracost
+    run: |
+      curl -fsSL https://raw.githubusercontent.com/infracost/infracost/master/scripts/install.sh | sh
+      echo "$HOME/.infracost/bin" >> $GITHUB_PATH
+  
+  - name: Configure Infracost
+    run: infracost configure set api_key ${{ secrets.INFRACOST_API_KEY }}
+  
+  - name: Run Digger
+    uses: diggerhq/digger@latest
+```
+</Step>
+
+<Step title="Configure basic cost breakdown">
+
+Add Infracost to your Digger workflow to show cost breakdown:
+
+```yaml
+projects:
+  - name: production
+    dir: prod
+    workflow: with-infracost
+
+workflows:
+  with-infracost:
+    plan:
+      steps:
+        - init
+        - plan
+        - run: infracost breakdown --path=. | tee -a $DIGGER_OUT
+```
+
+This runs Infracost **after** Terraform plan and appends output to PR comments.
+</Step>
+
+<Step title="Test the integration">
+
+Create a PR with resource changes:
+
+```hcl
+# prod/main.tf
+resource "aws_instance" "web" {
+  ami           = "ami-0c55b159cbfafe1f0"
+  instance_type = "t3.medium"  # Changed from t3.small
+  
+  root_block_device {
+    volume_size = 100  # Changed from 50
+  }
+}
+
+resource "aws_rds_instance" "db" {
+  allocated_storage = 500  # New resource
+  engine            = "postgres"
+  instance_class    = "db.t3.large"
+}
+```
+
+Infracost will show:
+```
+Project: production
+
+ Name                                     Monthly Qty  Unit   Monthly Cost
+ 
+ aws_instance.web
+ ├─ Instance usage (Linux/UNIX, on-demand)        730  hours       $30.37
+ └─ root_block_device
+    └─ Storage (general purpose SSD, gp2)         100  GB           $10.00
+ 
+ aws_rds_instance.db
+ ├─ Database instance (on-demand, db.t3.large)    730  hours      $118.26
+ └─ Storage (general purpose SSD, gp2)            500  GB           $57.50
+ 
+ OVERALL TOTAL                                                    $216.13
+```
+</Step>
+
+</Steps>
+
+## Cost Diff (Baseline Comparison)
+
+For cost diffs comparing changes against your main branch:
+
+```yaml
+workflows:
+  with-infracost-diff:
+    plan:
+      steps:
+        - init
+        - plan
+        # Generate baseline from default branch
+        - run: |
+            git checkout $DEFAULT_BRANCH && \
+            infracost breakdown --path . --format=json --out-file=$RUNNER_TEMP/infracost-base-${PROJECT_NAME}.json && \
+            git fetch origin $PR_BRANCH && \
+            git checkout $PR_BRANCH
+        # Generate diff against baseline
+        - run: infracost diff --path=. --compare-to=$RUNNER_TEMP/infracost-base-${PROJECT_NAME}.json | tee -a $DIGGER_OUT
+```
+
+**Environment variables used:**
+- `$DEFAULT_BRANCH` - Your main/master branch name
+- `$PR_BRANCH` - The current pull request branch
+- `$PROJECT_NAME` - Digger project name (for unique filenames)
+- `$RUNNER_TEMP` - CI temp directory for storing baseline
+- `$DIGGER_OUT` - Path to write output for PR comments
+
+**Output example:**
+
+![Infracost diff in PR comment](/images/infracost-diff-comment-digger.png)
+
+```diff
+Project: production
+
+~ aws_instance.web
+  +$15.19 (+50%)
+  ~ Instance usage (Linux/UNIX, on-demand)
+    Instance type changed: t3.small → t3.medium
+  ~ root_block_device
+    Storage changed: 50 GB → 100 GB
+
++ aws_rds_instance.db
+  +$175.76
+  + Database instance (on-demand, db.t3.large)
+  + Storage (general purpose SSD, gp2)
+
+Monthly cost change for production
+Amount:  +$190.95 (+738%)
+From:    $25.18
+To:      $216.13
+```
+
+## Configuration Options
+
+### Output Formats
+
+```yaml
+# Human-readable table (default)
+- run: infracost breakdown --path=.
+
+# JSON for parsing
+- run: infracost breakdown --path=. --format=json
+
+# HTML for reports
+- run: infracost breakdown --path=. --format=html
+
+# Compact summary
+- run: infracost breakdown --path=. --format=table --show-skipped
+```
+
+### Filter Resources
+
+```yaml
+# Show only resources that cost money
+- run: infracost breakdown --path=. --show-skipped=false
+
+# Include free tier resources
+- run: infracost breakdown --path=. --show-skipped
+```
+
+### Set Currency
+
+```yaml
+# EUR instead of USD
+- run: infracost breakdown --path=. --currency=EUR
+
+# GBP
+- run: infracost breakdown --path=. --currency=GBP
+```
+
+## Advanced Workflows
+
+### Multi-Project Cost Summary
+
+```yaml
+projects:
+  - name: prod-us-east
+    dir: prod/us-east-1
+    workflow: multi-region
+  
+  - name: prod-eu-west
+    dir: prod/eu-west-1
+    workflow: multi-region
+
+workflows:
+  multi-region:
+    plan:
+      steps:
+        - init
+        - plan
+        - run: |
+            infracost breakdown --path=. \
+              --format=json \
+              --out-file=$RUNNER_TEMP/infracost-${PROJECT_NAME}.json
+```
+
+Combine results in a separate step:
+```yaml
+# After all projects complete
+- run: |
+    infracost output \
+      --path=$RUNNER_TEMP/infracost-*.json \
+      --format=table | tee -a $DIGGER_OUT
+```
+
+### Cost Budget Alerts
+
+Fail the build if costs exceed a threshold:
+
+```yaml
+workflows:
+  cost-gated:
+    plan:
+      steps:
+        - init
+        - plan
+        - run: |
+            # Generate diff
+            infracost diff --path=. \
+              --compare-to=$RUNNER_TEMP/infracost-base-${PROJECT_NAME}.json \
+              --format=json \
+              --out-file=$RUNNER_TEMP/infracost-diff.json
+            
+            # Check if cost increase exceeds $100/month
+            DIFF=$(jq '.diffTotalMonthlyCost' $RUNNER_TEMP/infracost-diff.json)
+            if (( $(echo "$DIFF > 100" | bc -l) )); then
+              echo "❌ Cost increase of \$${DIFF}/month exceeds \$100 threshold" | tee -a $DIGGER_OUT
+              exit 1
+            else
+              echo "✅ Cost increase of \$${DIFF}/month is within budget" | tee -a $DIGGER_OUT
+            fi
+```
+
+### Environment-Specific Policies
+
+```yaml
+projects:
+  - name: development
+    dir: dev
+    workflow: dev-costs
+  
+  - name: production
+    dir: prod
+    workflow: prod-costs
+
+workflows:
+  dev-costs:
+    plan:
+      steps:
+        - init
+        - plan
+        # Show costs but don't enforce limits
+        - run: infracost breakdown --path=. | tee -a $DIGGER_OUT || true
+  
+  prod-costs:
+    plan:
+      steps:
+        - init
+        - plan
+        # Strict cost controls for production
+        - run: infracost breakdown --path=. | tee -a $DIGGER_OUT
+        - run: |
+            # Fail if any single resource costs > $500/month
+            if infracost breakdown --path=. --format=json | \
+               jq '.projects[].breakdown.resources[] | select(.monthlyCost > 500)' | grep -q .; then
+              echo "❌ Resource exceeds $500/month limit" | tee -a $DIGGER_OUT
+              exit 1
+            fi
+```
+
+### Combined Cost and Security Scan
+
+```yaml
+workflows:
+  full-review:
+    plan:
+      steps:
+        - init
+        - plan
+        - run: echo "## 📊 Cost Analysis" >> $DIGGER_OUT
+        - run: infracost breakdown --path=. | tee -a $DIGGER_OUT
+        - run: echo "" >> $DIGGER_OUT
+        - run: echo "## 🔒 Security Scan" >> $DIGGER_OUT
+        - run: checkov -d . --framework terraform --compact | tee -a $DIGGER_OUT || true
+        - run: echo "" >> $DIGGER_OUT
+        - run: echo "## 📋 Plan Output" >> $DIGGER_OUT
+```
+
+## Usage Estimates
+
+For resources with variable costs (data transfer, requests, etc.):
+
+```yaml
+# Create usage file
+# usage.yml
+version: 0.1
+resource_usage:
+  aws_instance.web:
+    operating_system: linux
+    monthly_hrs: 730
+  aws_lb.main:
+    monthly_data_processed_gb: 1000  # 1TB/month
+  aws_dynamodb_table.main:
+    monthly_write_request_units: 1000000
+    monthly_read_request_units: 2000000
+    storage_gb: 100
+```
+
+```yaml
+- run: infracost breakdown --path=. --usage-file=usage.yml | tee -a $DIGGER_OUT
+```
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Infracost command not found">
+    **Solutions:**
+    - Ensure Infracost is installed before Digger runs
+    - Use `infracost/actions/setup@v2` action
+    - Verify installation: `infracost --version`
+    - Check PATH includes Infracost binary location
+  </Accordion>
+
+  <Accordion title="Error: No INFRACOST_API_KEY environment variable">
+    **Solution:**
+    - Get API key from [infracost.io](https://www.infracost.io/)
+    - Add to GitHub Secrets as `INFRACOST_API_KEY`
+    - Configure in setup action:
+    ```yaml
+    - uses: infracost/actions/setup@v2
+      with:
+        api-key: ${{ secrets.INFRACOST_API_KEY }}
+    ```
+  </Accordion>
+
+  <Accordion title="Cost estimates missing or zero">
+    **Common causes:**
+    - Resource not yet supported by Infracost ([check coverage](https://www.infracost.io/docs/supported_resources/))
+    - Pricing data not available in region
+    - Resource uses custom/marketplace AMI
+    - Free tier or reserved instances (Infracost shows on-demand pricing)
+    
+    **Solution:**
+    Use `--show-skipped` to see why resources are skipped:
+    ```yaml
+    - run: infracost breakdown --path=. --show-skipped
+    ```
+  </Accordion>
+
+  <Accordion title="Baseline file not found for diff">
+    **Issue:**
+    ```
+    Error: no such file or directory: /tmp/infracost-base-production.json
+    ```
+    
+    **Solution:**
+    Ensure baseline generation succeeds:
+    ```yaml
+    - run: |
+        git checkout $DEFAULT_BRANCH
+        terraform init
+        infracost breakdown --path . --format=json --out-file=$RUNNER_TEMP/infracost-base-${PROJECT_NAME}.json
+        git checkout $PR_BRANCH
+    ```
+  </Accordion>
+
+  <Accordion title="Rate limit errors">
+    **Issue:**
+    ```
+    Error: Rate limit exceeded
+    ```
+    
+    **Solutions:**
+    - Free tier: 500 requests/month
+    - Upgrade to paid plan for higher limits
+    - Cache baseline files to reduce API calls
+    - Use `--sync-usage-file=false` to skip usage data sync
+  </Accordion>
+</AccordionGroup>
+
+## Best Practices
+
+1. **Start with breakdown** - Understand current costs before setting up diffs
+2. **Set cost budgets** - Define thresholds for different environments
+3. **Use usage files** - Provide realistic usage estimates for variable costs
+4. **Cache baselines** - Store baseline files to reduce API calls and improve speed
+5. **Combine with policy checks** - Cost is one dimension; also check security and compliance
+6. **Review regularly** - Update usage estimates as traffic patterns change
+7. **Document assumptions** - Note any custom pricing or reserved instances
+
+## Cost Optimization Tips
+
+**Common expensive resources to watch:**
+
+```hcl
+# NAT Gateway - $32.40/month + data transfer
+resource "aws_nat_gateway" "main" {
+  # Consider: Do you need one per AZ? Can you use NAT instances for dev?
+}
+
+# RDS Multi-AZ - Doubles instance cost
+resource "aws_db_instance" "main" {
+  multi_az = true  # ~$236/month for db.t3.large instead of $118
+}
+
+# Application Load Balancer - $22.50/month + LCU costs
+resource "aws_lb" "main" {
+  # Consider: Can dev/staging share an ALB?
+}
+
+# EBS volumes - Check if you're using the right type
+resource "aws_ebs_volume" "data" {
+  type = "io2"  # $125/month for 1TB vs $100 for gp3
+}
+```
+
+## Related Resources
+
+- [Custom Commands](/guides/custom-commands) - Learn more about workflow customization  
+- [Infracost Documentation](https://www.infracost.io/docs/) - Official Infracost docs
+- [Supported Resources](https://www.infracost.io/docs/supported_resources/) - Coverage by cloud provider
+- [Usage-based Resources](https://www.infracost.io/docs/features/usage_based_resources/) - Estimate variable costs
+- [Infracost CI/CD](https://www.infracost.io/cicd) - Integration guides for different CI systems

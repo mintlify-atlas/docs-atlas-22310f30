@@ -1,0 +1,126 @@
+---
+title: Action Outputs
+description: Outputs returned by the Digger GitHub Action
+---
+
+The Digger GitHub Action provides outputs that can be used in subsequent workflow steps.
+
+## Available Outputs
+
+<ParamField path="output" type="string">
+  The Terraform/OpenTofu/Terragrunt output from the Digger run. Contains the results of plan or apply operations.
+</ParamField>
+
+## Usage
+
+To use the output in your workflow, reference it using the step ID:
+
+```yaml
+- name: Run Digger
+  id: digger
+  uses: diggerhq/digger@vX.Y.Z
+  with:
+    setup-aws: "true"
+    aws-role-to-assume: ${{ secrets.AWS_ROLE }}
+    setup-terraform: "true"
+    digger-token: ${{ secrets.DIGGER_TOKEN }}
+
+- name: Use Digger output
+  run: |
+    echo "Digger output:"
+    echo "${{ steps.digger.outputs.output }}"
+```
+
+## Output Structure
+
+The `output` field contains the complete output from the Terraform operation, which may include:
+
+- Plan results showing resources to be created, updated, or destroyed
+- Apply results with confirmation of applied changes
+- Error messages if the operation failed
+- Resource outputs defined in your Terraform configuration
+
+## Advanced Usage Examples
+
+### Conditional Steps Based on Output
+
+```yaml
+- name: Run Digger
+  id: digger
+  uses: diggerhq/digger@vX.Y.Z
+  with:
+    setup-terraform: "true"
+    command: digger plan
+
+- name: Check for changes
+  if: contains(steps.digger.outputs.output, 'No changes')
+  run: echo "No infrastructure changes detected"
+
+- name: Alert on changes
+  if: contains(steps.digger.outputs.output, 'Plan:')
+  run: |
+    echo "Infrastructure changes detected!"
+    # Send notification, create issue, etc.
+```
+
+### Parsing Terraform Outputs
+
+```yaml
+- name: Run Digger Apply
+  id: digger
+  uses: diggerhq/digger@vX.Y.Z
+  with:
+    setup-terraform: "true"
+    command: digger apply
+
+- name: Extract outputs
+  run: |
+    # Parse specific values from the Terraform output
+    echo "${{ steps.digger.outputs.output }}" > output.txt
+    # Process output.txt as needed
+```
+
+### Store Output as Artifact
+
+```yaml
+- name: Run Digger
+  id: digger
+  uses: diggerhq/digger@vX.Y.Z
+  with:
+    setup-terraform: "true"
+
+- name: Save output to file
+  run: echo "${{ steps.digger.outputs.output }}" > digger-output.txt
+
+- name: Upload output artifact
+  uses: actions/upload-artifact@v4
+  with:
+    name: digger-output
+    path: digger-output.txt
+```
+
+### Multi-Project Outputs
+
+```yaml
+- name: Run Digger for Project A
+  id: digger-a
+  uses: diggerhq/digger@vX.Y.Z
+  with:
+    project: project-a
+    setup-terraform: "true"
+
+- name: Run Digger for Project B
+  id: digger-b
+  uses: diggerhq/digger@vX.Y.Z
+  with:
+    project: project-b
+    setup-terraform: "true"
+
+- name: Compare outputs
+  run: |
+    echo "Project A output:"
+    echo "${{ steps.digger-a.outputs.output }}"
+    echo ""
+    echo "Project B output:"
+    echo "${{ steps.digger-b.outputs.output }}"
+```

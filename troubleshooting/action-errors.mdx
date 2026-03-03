@@ -1,0 +1,636 @@
+---
+title: "GitHub Action Error Codes"
+description: "Understanding exit codes and error messages from Digger GitHub Actions"
+---
+
+When Digger runs as a GitHub Action, it uses specific exit codes to indicate different types of failures. Understanding these codes helps you quickly diagnose and fix issues.
+
+## Exit Code Reference
+
+Digger uses the following exit codes from `~/workspace/source/cli/cmd/digger/main.go:9-21`:
+
+### Exit Code 0: Success
+
+**Meaning:** No errors occurred, operation completed successfully.
+
+**Action Required:** None - this is the expected outcome.
+
+---
+
+### Exit Code 1: Configuration Error
+
+**Meaning:** Failed to read Digger configuration file.
+
+**Common Causes:**
+- Missing `digger.yml` file in repository
+- Invalid YAML syntax in configuration
+- File permissions preventing read access
+- Configuration file in wrong location
+
+**Example Error:**
+```
+Failed to read digger digger_config
+```
+
+**How to Fix:**
+
+<Accordion title="Verify configuration file exists">
+  ```bash
+  # Check if digger.yml exists in repository root
+  ls -la digger.yml
+  
+  # Validate YAML syntax
+  yamllint digger.yml
+  ```
+</Accordion>
+
+<Accordion title="Check file location">
+  The configuration file should be at:
+  - Repository root: `./digger.yml`
+  - Or specify custom location via environment variable
+  
+  Example structure:
+  ```yaml
+  projects:
+    - name: my-project
+      dir: terraform/
+      workflow: default
+  ```
+</Accordion>
+
+<Accordion title="Review file permissions">
+  ```bash
+  # Ensure file is readable
+  chmod 644 digger.yml
+  ```
+</Accordion>
+
+---
+
+### Exit Code 2: Lock Provider Failure
+
+**Meaning:** Failed to create or initialize the lock provider.
+
+**Common Causes:**
+- Invalid lock provider configuration
+- Missing credentials for lock backend (DynamoDB, GCS, Azure Storage)
+- Network connectivity to lock service
+- Insufficient permissions for lock operations
+
+**Example Error:**
+```
+Failed to create lock provider
+could not get lock provider: [error details]
+```
+
+**How to Fix:**
+
+<Accordion title="Verify lock backend credentials">
+  For AWS DynamoDB:
+  ```yaml
+  # In digger.yml or environment
+  lock:
+    provider: aws
+    aws_region: us-east-1
+    dynamodb_table: digger-locks
+  ```
+  
+  Ensure AWS credentials are available:
+  ```bash
+  # Via environment variables
+  export AWS_ACCESS_KEY_ID="your-key"
+  export AWS_SECRET_ACCESS_KEY="your-secret"
+  
+  # Or via IAM role in GitHub Actions
+  ```
+</Accordion>
+
+<Accordion title="Check lock provider permissions">
+  Required DynamoDB permissions:
+  ```json
+  {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Action": [
+          "dynamodb:PutItem",
+          "dynamodb:GetItem",
+          "dynamodb:DeleteItem",
+          "dynamodb:DescribeTable"
+        ],
+        "Resource": "arn:aws:dynamodb:REGION:ACCOUNT:table/TABLE_NAME"
+      }
+    ]
+  }
+  ```
+</Accordion>
+
+<Accordion title="Verify table exists">
+  ```bash
+  # Check DynamoDB table exists
+  aws dynamodb describe-table --table-name digger-locks
+  ```
+</Accordion>
+
+---
+
+### Exit Code 3: Authentication Token Missing
+
+**Meaning:** Failed to find or validate authentication token.
+
+**Common Causes:**
+- Missing GITHUB_TOKEN in workflow
+- Token doesn't have required permissions
+- Token expired or invalid
+- Backend API authentication failed
+
+**Example Error:**
+```
+Failed to find auth token
+Failed to parse GitHub context
+```
+
+**How to Fix:**
+
+<Accordion title="Add GITHUB_TOKEN to workflow">
+  ```yaml
+  # .github/workflows/digger.yml
+  jobs:
+    digger:
+      runs-on: ubuntu-latest
+      steps:
+        - uses: actions/checkout@v4
+        - uses: diggerhq/digger@latest
+          env:
+            GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  ```
+</Accordion>
+
+<Accordion title="Verify token permissions">
+  The GITHUB_TOKEN needs:
+  - `contents: read` - Read repository contents
+  - `pull-requests: write` - Comment on PRs
+  - `issues: write` - Create/update issues
+  
+  Configure in workflow:
+  ```yaml
+  permissions:
+    contents: read
+    pull-requests: write
+    issues: write
+  ```
+</Accordion>
+
+<Accordion title="Check backend authentication">
+  If using Digger Cloud or custom backend:
+  ```bash
+  # Verify token is set
+  echo $DIGGER_TOKEN
+  
+  # Test authentication
+  curl -H "Authorization: Bearer $DIGGER_TOKEN" \
+    https://api.digger.dev/health
+  ```
+</Accordion>
+
+---
+
+### Exit Code 4: CI Context Initialization Failed
+
+**Meaning:** Failed to initialize CI/CD context or environment.
+
+**Common Causes:**
+- Missing required environment variables
+- Unable to determine repository information
+- GitHub context parsing failure
+- Current directory access issues
+
+**Example Error:**
+```
+Failed to initialise CI context
+Failed to get current dir
+could not create pr service
+```
+
+**How to Fix:**
+
+<Accordion title="Verify GitHub Actions environment">
+  Required environment variables:
+  ```yaml
+  # These are automatically set by GitHub Actions
+  GITHUB_ACTIONS=true
+  GITHUB_REPOSITORY=owner/repo
+  GITHUB_REF=refs/heads/main
+  GITHUB_SHA=commit-hash
+  GITHUB_EVENT_PATH=/path/to/event.json
+  ```
+</Accordion>
+
+<Accordion title="Check repository access">
+  ```yaml
+  # Ensure checkout happens before Digger runs
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0  # Full history for accurate diffs
+    - uses: diggerhq/digger@latest
+  ```
+</Accordion>
+
+<Accordion title="Review working directory">
+  ```bash
+  # Verify current directory is repository root
+  pwd
+  ls -la
+  
+  # Check directory permissions
+  stat .
+  ```
+</Accordion>
+
+---
+
+### Exit Code 6: Failed to Process CI Event
+
+**Meaning:** Failed to process the GitHub webhook event.
+
+**Common Causes:**
+- Unsupported event type
+- Malformed event payload
+- Missing event data
+- Event parsing error
+
+**Example Error:**
+```
+failed to process CI event
+Failed to process GitHub event
+```
+
+**How to Fix:**
+
+<Accordion title="Check supported event types">
+  Digger supports:
+  - `pull_request` - PR opened, updated, synchronized
+  - `push` - Commits pushed to branch
+  - `issue_comment` - Comments on PRs
+  
+  Configure workflow triggers:
+  ```yaml
+  on:
+    pull_request:
+      types: [opened, synchronize, reopened]
+    issue_comment:
+      types: [created]
+    push:
+      branches: [main]
+  ```
+</Accordion>
+
+<Accordion title="Verify event payload">
+  ```yaml
+  # Debug event payload in workflow
+  - name: Debug Event
+    run: |
+      echo "Event: ${{ github.event_name }}"
+      cat $GITHUB_EVENT_PATH | jq .
+  ```
+</Accordion>
+
+<Accordion title="Handle merge group events">
+  Merge queue events are ignored by default:
+  ```yaml
+  # Explicitly exclude if causing issues
+  on:
+    pull_request:
+      types: [opened, synchronize]
+    merge_group:  # Explicitly handle or ignore
+      types: [checks_requested]
+  ```
+  
+  Reference: `~/workspace/source/libs/ci/github/errors.go:7`
+</Accordion>
+
+---
+
+### Exit Code 7: Failed to Convert Event to Command
+
+**Meaning:** Failed to convert GitHub event into Digger commands.
+
+**Common Causes:**
+- Event doesn't map to any command
+- Invalid comment syntax
+- Missing project in configuration
+- No projects affected by changes
+
+**Example Error:**
+```
+failed to convert event to command
+Failed to convert GitHub event to commands
+```
+
+**How to Fix:**
+
+<Accordion title="Use correct comment commands">
+  Valid comment commands:
+  ```bash
+  digger plan
+  digger apply
+  digger unlock
+  digger plan -p project-name
+  digger apply -p project-name
+  ```
+  
+  Invalid examples:
+  ```bash
+  # Missing 'digger' prefix
+  plan
+  
+  # Typo
+  digger aply
+  
+  # Unsupported command
+  digger destroy
+  ```
+</Accordion>
+
+<Accordion title="Verify project configuration">
+  Ensure projects are defined in `digger.yml`:
+  ```yaml
+  projects:
+    - name: production
+      dir: terraform/prod
+      workflow: default
+    - name: staging
+      dir: terraform/staging
+      workflow: default
+  ```
+</Accordion>
+
+<Accordion title="Check file path mapping">
+  Events are only converted to commands if they affect project directories:
+  ```yaml
+  # Changed files must match project directories
+  # Example: terraform/prod/main.tf triggers 'production' project
+  ```
+</Accordion>
+
+---
+
+### Exit Code 8: Command Execution Failed
+
+**Meaning:** Failed to execute Terraform or other commands.
+
+**Common Causes:**
+- Terraform binary not found
+- Terraform execution error
+- Invalid Terraform configuration
+- Missing variables or credentials
+- Network connectivity issues
+
+**Example Error:**
+```
+failed to execute command
+Error occurred during command exec
+Failed to run commands
+Failed to Run digger plan command
+Failed to Run digger apply command
+```
+
+**How to Fix:**
+
+<Accordion title="Install Terraform">
+  ```yaml
+  # Add Terraform setup to workflow
+  steps:
+    - uses: hashicorp/setup-terraform@v3
+      with:
+        terraform_version: 1.6.0
+    - uses: diggerhq/digger@latest
+  ```
+</Accordion>
+
+<Accordion title="Provide required credentials">
+  ```yaml
+  # AWS credentials example
+  - uses: aws-actions/configure-aws-credentials@v4
+    with:
+      role-to-assume: arn:aws:iam::ACCOUNT:role/ROLE
+      aws-region: us-east-1
+  
+  # Or via environment variables
+  env:
+    AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+    AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+  ```
+</Accordion>
+
+<Accordion title="Set Terraform variables">
+  ```yaml
+  env:
+    TF_VAR_environment: production
+    TF_VAR_region: us-east-1
+  ```
+</Accordion>
+
+<Accordion title="Debug Terraform errors">
+  ```yaml
+  # Enable Terraform debug logging
+  env:
+    TF_LOG: DEBUG
+    TF_LOG_PATH: ./terraform.log
+  
+  # Upload logs as artifact
+  - uses: actions/upload-artifact@v3
+    if: always()
+    with:
+      name: terraform-logs
+      path: terraform.log
+  ```
+</Accordion>
+
+---
+
+### Exit Code 10: No CI Detected
+
+**Meaning:** Digger could not detect a CI/CD environment.
+
+**Common Causes:**
+- Running outside CI/CD platform
+- Missing CI environment variables
+- Unsupported CI platform
+
+**Example Error:**
+```
+No CI detected
+```
+
+**How to Fix:**
+
+<Accordion title="Verify CI environment variables">
+  Supported platforms and their indicators:
+  
+  **GitHub Actions:**
+  ```bash
+  GITHUB_ACTIONS=true
+  ```
+  
+  **GitLab CI:**
+  ```bash
+  GITLAB_CI=true
+  ```
+  
+  **Bitbucket Pipelines:**
+  ```bash
+  BITBUCKET_BUILD_NUMBER=123
+  ```
+  
+  **Azure Pipelines:**
+  ```bash
+  AZURE_CI=true
+  ```
+  
+  Reference: `~/workspace/source/cli/pkg/usage/usage.go:89-100`
+</Accordion>
+
+<Accordion title="Use manual mode for local testing">
+  ```bash
+  # Create a spec file
+  cat > spec.json <<EOF
+  {
+    "job": {
+      "project_name": "my-project",
+      "commands": ["plan"]
+    }
+  }
+  EOF
+  
+  # Run with spec
+  digger run-spec --spec spec.json
+  ```
+</Accordion>
+
+---
+
+## Common Error Patterns
+
+### Policy Validation Failures
+
+**Errors:**
+- `Failed to validate plan`
+- `Failed to check plan policy`
+- `Failed to run plan policy check before apply`
+
+**Solutions:**
+<Accordion title="Review policy configuration">
+  ```yaml
+  # digger.yml
+  projects:
+    - name: production
+      dir: terraform/prod
+      workflow: default
+  
+  workflows:
+    default:
+      plan:
+        steps:
+          - init
+          - plan
+      apply:
+        steps:
+          - init
+          - apply
+  ```
+</Accordion>
+
+### State Management Failures
+
+**Errors:**
+- `Failed to retrieve stored plan`
+- `Failed to get plan storage`
+
+**Solutions:**
+<Accordion title="Configure plan storage">
+  ```yaml
+  # Use backend for plan storage
+  env:
+    DIGGER_PLAN_STORAGE: s3
+    DIGGER_S3_BUCKET: my-plans-bucket
+    DIGGER_S3_REGION: us-east-1
+  ```
+</Accordion>
+
+### Reporting Failures
+
+**Errors:**
+- `Failed to report plan`
+- `Failed to publish comment`
+
+**Solutions:**
+<Accordion title="Check GitHub token permissions">
+  ```yaml
+  permissions:
+    contents: read
+    pull-requests: write  # Required for comments
+    issues: write
+  ```
+</Accordion>
+
+## Debugging Workflow
+
+1. **Check exit code** in GitHub Actions logs
+2. **Find the error message** in the step output
+3. **Locate the cause** using this guide
+4. **Apply the fix** based on recommendations
+5. **Re-run the workflow** to verify
+
+## Advanced Troubleshooting
+
+<Accordion title="Enable verbose logging">
+  ```yaml
+  env:
+    LOG_LEVEL: debug
+    TF_LOG: DEBUG
+  ```
+</Accordion>
+
+<Accordion title="Capture full logs">
+  ```yaml
+  - name: Run Digger
+    uses: diggerhq/digger@latest
+    continue-on-error: true
+    
+  - name: Upload logs
+    if: always()
+    uses: actions/upload-artifact@v3
+    with:
+      name: digger-logs
+      path: |
+        *.log
+        terraform.log
+  ```
+</Accordion>
+
+<Accordion title="Test locally with act">
+  ```bash
+  # Install act (GitHub Actions local runner)
+  brew install act
+  
+  # Run workflow locally
+  act pull_request -e event.json
+  ```
+</Accordion>
+
+## Getting Help
+
+If you're still experiencing issues:
+
+1. Check the [Common Issues](/troubleshooting/common-issues) page
+2. Review the [Debugging Guide](/troubleshooting/debugging)
+3. Search [GitHub Issues](https://github.com/diggerhq/digger/issues)
+4. Ask in [Digger Community Discord](https://discord.gg/digger)
+5. Open a new issue with:
+   - Exit code and error message
+   - Workflow YAML
+   - Relevant logs
+   - Configuration files

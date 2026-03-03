@@ -1,0 +1,233 @@
+---
+title: default Command
+description: The primary Digger CLI command for running infrastructure orchestration
+---
+
+## Overview
+
+The `default` command is the primary entry point for running Digger. When you run `digger` without any arguments, it automatically executes this command. It supports two modes of operation:
+
+1. **Orchestrator Mode** - When `DIGGER_RUN_SPEC` environment variable is set
+2. **Backendless CI Mode** - When running in a detected CI environment without a spec
+
+## Usage
+
+```bash
+digger default
+# or simply
+digger
+```
+
+Source: `/home/daytona/workspace/source/cli/cmd/digger/default.go:41`
+
+## Behavior
+
+### Orchestrator Mode (with DIGGER_RUN_SPEC)
+
+When the `DIGGER_RUN_SPEC` environment variable is set with a JSON specification:
+
+1. Parses the JSON spec from `DIGGER_RUN_SPEC`
+2. Executes the specification using configured providers:
+   - VCS Provider (Version Control System)
+   - Job Spec Provider
+   - Lock Provider
+   - Reporter Provider
+   - Backend API Provider
+   - Policy Provider
+   - Plan Storage Provider
+   - Variables Provider
+   - Comment Updater Provider
+3. Reports results and exits
+
+This mode is typically used when Digger is invoked by the Digger backend orchestrator.
+
+### Backendless CI Mode (without DIGGER_RUN_SPEC)
+
+When `DIGGER_RUN_SPEC` is not set:
+
+1. Logs a warning about missing orchestrator spec
+2. Detects the CI platform automatically
+3. Processes CI events based on the detected platform
+4. Executes Terraform workflows accordingly
+
+Currently supported in backendless mode:
+- **GitHub Actions** - Full support with automatic PR comment processing
+- **Other CI platforms** - Exit with code 10 (No CI detected)
+
+Source: `/home/daytona/workspace/source/cli/cmd/digger/default.go:79`
+
+## Environment Variables
+
+<ParamField path="DIGGER_RUN_SPEC" type="string">
+  JSON-encoded run specification. When set, triggers orchestrator mode.
+  
+  Example:
+  ```json
+  {
+    "vcs": {...},
+    "job": {...},
+    "lock": {...},
+    "reporter": {...}
+  }
+  ```
+</ParamField>
+
+<ParamField path="DIGGER_LOG_LEVEL" type="string">
+  Sets the logging verbosity level.
+  
+  Options:
+  - `DEBUG` - Detailed debug information
+  - `INFO` - Standard informational messages (default)
+  - `WARN` - Warning messages only
+  
+  Default: `INFO`
+</ParamField>
+
+<ParamField path="GITHUB_ACTOR" type="string">
+  GitHub username of the user who triggered the workflow. Automatically set by GitHub Actions.
+  Used for logging and telemetry identification.
+</ParamField>
+
+<ParamField path="NO_BACKEND" type="string">
+  When set to `"true"`, forces backendless mode even if backend credentials are available.
+  
+  Default: `false`
+</ParamField>
+
+<ParamField path="DIGGER_HOSTNAME" type="string">
+  Hostname of the Digger backend API. Required for orchestrator mode integration.
+</ParamField>
+
+<ParamField path="DIGGER_TOKEN" type="string">
+  Authentication token for the Digger backend API.
+</ParamField>
+
+<ParamField path="REPORTING_STRATEGY" type="string">
+  Controls how results are reported to pull requests.
+  
+  Options:
+  - `comments_per_run` - One comment per Digger run
+  - `latest_run_comment` - Updates the most recent comment
+  - (not set) - Multiple comments strategy (default)
+</ParamField>
+
+<ParamField path="ACCUMULATE_PLANS" type="string">
+  When set to `"true"`, uses the comments_per_run reporting strategy.
+</ParamField>
+
+## Exit Codes
+
+| Exit Code | Condition | Description |
+|-----------|-----------|-------------|
+| 0 | Success | Spec executed successfully or CI workflow completed |
+| 1 | Configuration Error | Failed to parse DIGGER_RUN_SPEC or spec execution error |
+| 10 | No CI Detected | Running outside a supported CI environment in backendless mode |
+
+Source: `/home/daytona/workspace/source/cli/cmd/digger/main.go:9-21`
+
+## Examples
+
+### GitHub Actions - Orchestrator Mode
+
+```yaml
+name: Digger Workflow
+
+on:
+  workflow_dispatch:
+    inputs:
+      spec:
+        description: 'Digger run specification'
+        required: true
+
+jobs:
+  digger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Run Digger
+        run: digger
+        env:
+          DIGGER_RUN_SPEC: ${{ inputs.spec }}
+          DIGGER_TOKEN: ${{ secrets.DIGGER_TOKEN }}
+          DIGGER_HOSTNAME: "app.digger.dev"
+```
+
+### GitHub Actions - Backendless Mode
+
+```yaml
+name: Digger PR Workflow
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  issue_comment:
+    types: [created]
+
+jobs:
+  digger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Run Digger
+        run: digger
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NO_BACKEND: "true"
+          DIGGER_LOG_LEVEL: "DEBUG"
+```
+
+### Running Locally (Debug)
+
+```bash
+# Set up environment
+export DIGGER_LOG_LEVEL="DEBUG"
+export NO_BACKEND="true"
+
+# Run Digger
+digger default
+```
+
+Note: When running locally, Digger will exit with code 10 if it doesn't detect a CI environment.
+
+## Error Handling
+
+The default command includes comprehensive error handling:
+
+1. **Spec Parsing Errors** - If `DIGGER_RUN_SPEC` is invalid JSON, exits with code 1
+2. **Spec Execution Errors** - Reports error message and exits with code 1
+3. **Panic Recovery** - Catches panics, logs stack trace, sends telemetry, exits with code 1
+
+Source: `/home/daytona/workspace/source/cli/cmd/digger/default.go:90-99`
+
+## Logging
+
+The logger is initialized at the start of the command with the following behavior:
+
+- Outputs to stdout in text format
+- Respects `DIGGER_LOG_LEVEL` environment variable
+- Uses structured logging with key-value pairs
+
+Example log output:
+```
+level=INFO msg="Lock provider has been created successfully"
+level=WARN msg="No orchestrator spec found (DIGGER_RUN_SPEC is empty); falling back to backendless mode"
+level=INFO msg="Running in GitHub Actions mode"
+```
+
+## Pre-Run Initialization
+
+Before executing, the command runs initialization via `PreRun` (unless running `run_spec`):
+
+1. Reads `DIGGER_HOSTNAME`, `DIGGER_TOKEN` from environment
+2. Initializes Backend API client
+3. Configures reporting strategy based on `REPORTING_STRATEGY` or `ACCUMULATE_PLANS`
+4. Sets up lock provider (local or no-op based on `NO_BACKEND`)
+
+Source: `/home/daytona/workspace/source/cli/cmd/digger/root.go:84-120`
+
+## Related Commands
+
+- [run_spec](/cli/run-spec) - Execute a run specification directly via flag
+- [CLI Overview](/cli/overview) - Complete CLI reference

@@ -1,0 +1,372 @@
+---
+title: "Multi-Account AWS Setup"
+description: "Configure Digger to work with multiple AWS accounts using role assumption"
+---
+
+Multi-account AWS setups are common for separating environments (dev, staging, production) or organizational units. Digger supports assuming different IAM roles per project, allowing you to manage infrastructure across multiple AWS accounts from a single CI/CD pipeline.
+
+## Architecture Overview
+
+In a multi-account setup:
+
+1. **CI/CD runs in a central account** (or uses GitHub Actions OIDC)
+2. **Each environment has its own AWS account** with dedicated IAM roles
+3. **Digger assumes roles** for both state backend access and Terraform operations
+4. **Separate roles for state and commands** provide fine-grained security
+
+## Role Types
+
+Digger supports two types of role assumptions:
+
+- **State role** - Used for accessing the Terraform state backend (S3, DynamoDB)
+- **Command role** - Used for running Terraform plan/apply operations
+
+You can specify one or both. If only one is specified, it's used for both purposes.
+
+<Steps>
+
+<Step title="Create IAM roles in each account">
+In each target AWS account, create IAM roles for Digger to assume.
+
+**Example: Production State Backend Role**
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject",
+        "s3:ListBucket"
+      ],
+      "Resource": [
+        "arn:aws:s3:::terraform-state-prod",
+        "arn:aws:s3:::terraform-state-prod/*"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:PutItem",
+        "dynamodb:GetItem",
+        "dynamodb:DeleteItem"
+      ],
+      "Resource": "arn:aws:dynamodb:us-east-1:123456789012:table/terraform-locks"
+    }
+  ]
+}
+```
+
+**Example: Production Command Role**
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "ec2:*",
+        "s3:*",
+        "rds:*",
+        "lambda:*"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+**Trust relationship** (for both roles):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::YOUR_CI_ACCOUNT_ID:role/github-actions-role"
+      },
+      "Action": "sts:AssumeRole"
+    }
+  ]
+}
+```
+
+For GitHub Actions OIDC, use a trust relationship like:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "Federated": "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
+      },
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
+        },
+        "StringLike": {
+          "token.actions.githubusercontent.com:sub": "repo:your-org/your-repo:*"
+        }
+      }
+    }
+  ]
+}
+```
+</Step>
+
+<Step title="Configure digger.yml with project-level roles">
+Specify role ARNs for each project in your `digger.yml`:
+
+```yaml
+projects:
+  - name: dev
+    dir: ./dev
+    aws_role_to_assume:
+      aws_role_region: us-east-1
+      state: "arn:aws:iam::111111111111:role/digger-state-dev"
+      command: "arn:aws:iam::111111111111:role/digger-command-dev"
+
+  - name: staging
+    dir: ./staging
+    aws_role_to_assume:
+      aws_role_region: us-east-1
+      state: "arn:aws:iam::222222222222:role/digger-state-staging"
+      command: "arn:aws:iam::222222222222:role/digger-command-staging"
+
+  - name: prod
+    dir: ./prod
+    aws_role_to_assume:
+      aws_role_region: us-west-2
+      state: "arn:aws:iam::333333333333:role/digger-state-prod"
+      command: "arn:aws:iam::333333333333:role/digger-command-prod"
+```
+
+**Configuration fields:**
+- `aws_role_region` - AWS region for STS AssumeRole calls (default: `us-east-1`)
+- `state` - Role ARN for backend state operations
+- `command` - Role ARN for Terraform plan/apply operations
+
+<Note>
+If only `state` is specified, it will also be used for commands. If only `command` is specified, it will also be used for state.
+</Note>
+</Step>
+
+<Step title="Set up base credentials in CI">
+Configure your CI environment with base AWS credentials that have permission to assume the target roles.
+
+**GitHub Actions example:**
+
+```yaml
+name: Digger Workflow
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  digger:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write  # Required for OIDC
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::YOUR_CI_ACCOUNT:role/github-actions-role
+          aws-region: us-east-1
+      
+      - name: Run Digger
+        uses: diggerhq/digger@latest
+        with:
+          digger-token: ${{ secrets.DIGGER_TOKEN }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+The base role needs permission to assume all target roles:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "sts:AssumeRole",
+      "Resource": [
+        "arn:aws:iam::111111111111:role/digger-*",
+        "arn:aws:iam::222222222222:role/digger-*",
+        "arn:aws:iam::333333333333:role/digger-*"
+      ]
+    }
+  ]
+}
+```
+</Step>
+
+<Step title="Test role assumption">
+Create a test PR that modifies infrastructure in one of your environments:
+
+```hcl
+# dev/main.tf
+resource "aws_s3_bucket" "test" {
+  bucket = "my-test-bucket-dev"
+}
+```
+
+When Digger runs:
+1. It assumes the dev state role to read the backend
+2. It assumes the dev command role to run `terraform plan`
+3. Check the logs for successful role assumption:
+
+```
+Successfully assumed state role
+Successfully assumed command role
+```
+</Step>
+
+</Steps>
+
+## Using with Generated Projects
+
+You can apply role assumption to multiple generated projects using blocks:
+
+```yaml
+generate_projects:
+  blocks:
+    - block_name: dev-environments
+      include: "environments/dev/**"
+      aws_role_to_assume:
+        aws_role_region: us-east-1
+        state: "arn:aws:iam::111111111111:role/digger-state-dev"
+        command: "arn:aws:iam::111111111111:role/digger-command-dev"
+    
+    - block_name: prod-environments
+      include: "environments/prod/**"
+      aws_role_to_assume:
+        aws_role_region: us-west-2
+        state: "arn:aws:iam::333333333333:role/digger-state-prod"
+        command: "arn:aws:iam::333333333333:role/digger-command-prod"
+```
+
+All projects generated from each block will inherit the role configuration.
+
+## Alternative: Profile-Based Approach
+
+You can also configure AWS profiles directly in your Terraform code and skip Digger's role assumption:
+
+**Example repository:** [demo-assume-role-multi-account-aws](https://github.com/diggerhq/demo-assume-role-multi-account-aws)
+
+```hcl
+# dev/main.tf
+provider "aws" {
+  region  = "us-east-1"
+  profile = "dev-account"
+}
+
+terraform {
+  backend "s3" {
+    bucket  = "terraform-state-dev"
+    key     = "dev/terraform.tfstate"
+    region  = "us-east-1"
+    profile = "dev-account"
+  }
+}
+```
+
+This approach requires configuring AWS profiles in your CI environment.
+
+## Advanced: AWS Cognito OIDC with Enhanced Claims
+
+For fine-grained access control using GitHub Actions JWT claims, you can use AWS Cognito Identity to remap OIDC claims to principal tags:
+
+```yaml
+projects:
+  - name: secure-prod
+    dir: prod
+    aws_role_to_assume:
+      aws_role_region: us-west-2
+      command: "arn:aws:iam::333333333333:role/github-action-deployment-role"
+    aws_cognito_oidc:
+      aws_account_id: "333333333333"
+      aws_region: us-east-1
+      cognito_identity_pool_id: "us-east-1:00000000-0000-0000-0000-000000000000"
+      session_duration: 3600
+```
+
+This enables trust policies based on:
+- Repository name
+- Branch name  
+- Actor (who triggered the workflow)
+- Environment
+
+See [GitHub Actions ABAC with AWS Cognito](https://catnekaise.github.io/github-actions-abac-aws/cognito-identity/) for implementation details.
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="AssumeRole access denied">
+    **Common causes:**
+    - Trust relationship not configured correctly in target role
+    - Base credentials don't have `sts:AssumeRole` permission
+    - Role ARN typo in `digger.yml`
+    - External ID mismatch (if using external IDs)
+
+    **Debug:**
+    ```bash
+    aws sts assume-role \
+      --role-arn arn:aws:iam::123456789012:role/target-role \
+      --role-session-name test-session
+    ```
+  </Accordion>
+
+  <Accordion title="State backend access denied during plan">
+    **Solution:**
+    - Verify the `state` role has S3/DynamoDB permissions
+    - Check bucket policies and KMS key policies
+    - Ensure role session duration is sufficient (default: 1 hour)
+  </Accordion>
+
+  <Accordion title="Role works in one region but not another">
+    **Solution:**
+    - Set `aws_role_region` to match where your STS endpoint is available
+    - Some regions require explicit STS endpoint enablement in AWS account settings
+    - Use global STS endpoints for cross-region setups
+  </Accordion>
+
+  <Accordion title="Credentials expire during long-running applies">
+    **Solution:**
+    - Increase session duration in the role's trust policy (max: 12 hours)
+    - Configure `aws_cognito_oidc.session_duration` for extended sessions
+    - Break large applies into smaller projects
+  </Accordion>
+</AccordionGroup>
+
+## Security Best Practices
+
+1. **Principle of least privilege** - Grant only necessary permissions to each role
+2. **Separate state and command roles** - Isolate backend access from resource management
+3. **Use external IDs** - Add an extra layer of security for cross-account access
+4. **Enable CloudTrail** - Audit all AssumeRole operations
+5. **Rotate credentials** - Regularly rotate IAM role policies and trust relationships
+6. **Limit session duration** - Use the shortest practical session duration
+
+## Related Resources
+
+- [AWS Role Configuration](/ce/reference/digger.yml#aws-role-configuration) - Complete configuration reference
+- [Using OIDC](/guides/using-oidc) - GitHub Actions OIDC setup
+- [Terragrunt Parsing](/ce/reference/terragrunt-parsing) - Role assumption with Terragrunt

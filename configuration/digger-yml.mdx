@@ -1,0 +1,546 @@
+---
+title: "digger.yml Reference"
+description: "Complete reference for digger.yml configuration file with all available fields and options"
+---
+
+The `digger.yml` (or `digger.yaml`) file is the main configuration file for Digger. It defines projects, workflows, and how Digger manages your Terraform infrastructure.
+
+## File Location
+
+Place the configuration file in the root of your repository:
+- `digger.yml` (preferred)
+- `digger.yaml` (alternative)
+
+Digger will look for both filenames. If both exist, an error will be raised.
+
+## Basic Structure
+
+```yaml
+projects:
+  - name: prod
+    dir: infrastructure/prod
+    workflow: default
+
+workflows:
+  default:
+    plan:
+      steps:
+        - init
+        - plan
+    apply:
+      steps:
+        - init
+        - apply
+```
+
+## Top-Level Configuration
+
+<ParamField path="projects" type="array" required>
+  List of Terraform/Terragrunt projects to manage. Each project represents a directory with infrastructure code.
+</ParamField>
+
+<ParamField path="workflows" type="object">
+  Named workflow definitions that specify how plan and apply operations are executed.
+</ParamField>
+
+<ParamField path="generate_projects" type="object">
+  Configuration for automatic project discovery and generation. See [Project Generation](#project-generation).
+</ParamField>
+
+<ParamField path="auto_merge" type="boolean" default="false">
+  Automatically merge pull requests after successful apply.
+</ParamField>
+
+<ParamField path="auto_merge_strategy" type="string" default="squash">
+  Strategy to use when auto-merging. Options: `squash`, `merge`, `rebase`.
+</ParamField>
+
+<ParamField path="apply_after_merge" type="boolean" default="false">
+  Automatically run apply after a pull request is merged.
+</ParamField>
+
+<ParamField path="pr_locks" type="boolean" default="true">
+  Enable PR-level locking to prevent concurrent runs on the same PR.
+</ParamField>
+
+<ParamField path="allow_draft_prs" type="boolean" default="false">
+  Allow Digger to run on draft pull requests.
+</ParamField>
+
+<ParamField path="telemetry" type="boolean" default="true">
+  Enable anonymous usage telemetry.
+</ParamField>
+
+<ParamField path="comment_render_mode" type="string" default="basic">
+  How to render plan output in comments. Options: `basic`, `group_by_module`.
+</ParamField>
+
+<ParamField path="delete_prior_comments" type="boolean" default="false">
+  Delete previous Digger comments when posting new ones.
+</ParamField>
+
+<ParamField path="disable_digger_apply_comment" type="boolean" default="false">
+  Disable the comment posted after apply completes.
+</ParamField>
+
+<ParamField path="disable_digger_apply_status_check" type="boolean" default="false">
+  Disable the status check for apply operations.
+</ParamField>
+
+<ParamField path="respect_layers" type="boolean" default="false">
+  Execute projects in order based on their layer value.
+</ParamField>
+
+<ParamField path="traverse_to_nested_projects" type="boolean" default="false">
+  When auto-discovering projects, include nested Terraform directories.
+</ParamField>
+
+<ParamField path="mention_drifted_projects_in_pr" type="boolean" default="false">
+  Mention projects with drift detection in PR comments.
+</ParamField>
+
+<ParamField path="report_terraform_outputs" type="boolean" default="true">
+  Include Terraform outputs in PR comments.
+</ParamField>
+
+<ParamField path="trusted_appIDs" type="array">
+  List of GitHub App IDs that are trusted to trigger Digger workflows.
+</ParamField>
+
+<ParamField path="dependency_configuration" type="object">
+  Configuration for project dependencies.
+  
+  <ParamField path="mode" type="string" default="hard">
+    Dependency mode: `hard` (execute dependencies even if unchanged) or `soft` (skip unchanged dependencies).
+  </ParamField>
+</ParamField>
+
+<ParamField path="reporting" type="object">
+  Configuration for reporting and comments.
+  
+  <ParamField path="ai_summary" type="boolean" default="false">
+    Enable AI-powered plan summaries (Enterprise feature).
+  </ParamField>
+  
+  <ParamField path="comments_enabled" type="boolean" default="true">
+    Enable posting comments on pull requests.
+  </ParamField>
+</ParamField>
+
+## Project Configuration
+
+Each project in the `projects` array supports the following fields:
+
+<ParamField path="name" type="string" required>
+  Unique name for the project.
+</ParamField>
+
+<ParamField path="dir" type="string" required>
+  Directory path relative to repository root.
+</ParamField>
+
+<ParamField path="workspace" type="string" default="default">
+  Terraform workspace to use.
+</ParamField>
+
+<ParamField path="workflow" type="string" default="default">
+  Name of the workflow to use for this project.
+</ParamField>
+
+<ParamField path="workflow_file" type="string" default="digger_workflow.yml">
+  Path to external workflow file.
+</ParamField>
+
+<ParamField path="terragrunt" type="boolean" default="false">
+  Whether this is a Terragrunt project.
+</ParamField>
+
+<ParamField path="opentofu" type="boolean" default="false">
+  Use OpenTofu instead of Terraform.
+</ParamField>
+
+<ParamField path="pulumi" type="boolean" default="false">
+  Whether this is a Pulumi project.
+</ParamField>
+
+<ParamField path="pulumi_stack" type="string">
+  Pulumi stack name (required if `pulumi: true`).
+</ParamField>
+
+<ParamField path="branch" type="string">
+  Restrict this project to specific branch. Use `__default__` for default branch.
+</ParamField>
+
+<ParamField path="layer" type="integer">
+  Execution layer when `respect_layers` is enabled. Lower numbers execute first.
+</ParamField>
+
+<ParamField path="include_patterns" type="array">
+  List of glob patterns to include for change detection.
+  
+  ```yaml
+  include_patterns:
+    - "**/*.tf"
+    - "../modules/shared/**"
+  ```
+</ParamField>
+
+<ParamField path="exclude_patterns" type="array">
+  List of glob patterns to exclude from change detection.
+  
+  ```yaml
+  exclude_patterns:
+    - "**/*.md"
+    - "**/test/**"
+  ```
+</ParamField>
+
+<ParamField path="depends_on" type="array">
+  List of project names this project depends on.
+  
+  ```yaml
+  depends_on:
+    - network
+    - security
+  ```
+</ParamField>
+
+<ParamField path="apply_requirements" type="array">
+  Requirements that must be met before apply can run. Options:
+  - `approved`: PR must be approved
+  - `mergeable`: PR must be in mergeable state
+  - `undiverged`: Branch must not be behind base branch
+  
+  ```yaml
+  apply_requirements:
+    - approved
+    - mergeable
+  ```
+</ParamField>
+
+<ParamField path="drift_detection" type="boolean" default="true">
+  Enable drift detection for this project.
+</ParamField>
+
+<ParamField path="aws_role_to_assume" type="object">
+  AWS IAM role to assume for this project.
+  
+  <ParamField path="state" type="string">
+    Role ARN to assume for state operations.
+  </ParamField>
+  
+  <ParamField path="command" type="string">
+    Role ARN to assume for terraform commands.
+  </ParamField>
+  
+  <ParamField path="aws_role_region" type="string" default="us-east-1">
+    AWS region for the role.
+  </ParamField>
+</ParamField>
+
+<ParamField path="aws_cognito_oidc" type="object">
+  AWS Cognito OIDC configuration for authentication.
+  
+  <ParamField path="aws_account_id" type="string" required>
+    AWS account ID.
+  </ParamField>
+  
+  <ParamField path="cognito_identity_pool_id" type="string" required>
+    Cognito identity pool ID.
+  </ParamField>
+  
+  <ParamField path="aws_region" type="string">
+    AWS region for Cognito.
+  </ParamField>
+  
+  <ParamField path="session_duration" type="integer">
+    Session duration in seconds.
+  </ParamField>
+</ParamField>
+
+## Workflow Configuration
+
+Workflows define how Digger executes Terraform operations:
+
+```yaml
+workflows:
+  production:
+    plan:
+      steps:
+        - init
+        - plan
+    apply:
+      steps:
+        - init
+        - apply
+    workflow_configuration:
+      on_pull_request_pushed: ["digger plan"]
+      on_pull_request_closed: ["digger unlock"]
+      on_commit_to_default: ["digger unlock"]
+```
+
+<ParamField path="plan" type="object">
+  Configuration for plan stage.
+  
+  <ParamField path="steps" type="array" required>
+    List of steps to execute. Can be strings (`init`, `plan`) or objects with `extra_args`.
+  </ParamField>
+  
+  <ParamField path="filter_regex" type="string">
+    Regex to filter plan output.
+  </ParamField>
+</ParamField>
+
+<ParamField path="apply" type="object">
+  Configuration for apply stage.
+  
+  <ParamField path="steps" type="array" required>
+    List of steps to execute.
+  </ParamField>
+  
+  <ParamField path="filter_regex" type="string">
+    Regex to filter apply output.
+  </ParamField>
+</ParamField>
+
+<ParamField path="env_vars" type="object">
+  Environment variables for Terraform execution.
+  
+  <ParamField path="state" type="array">
+    Environment variables for state operations.
+  </ParamField>
+  
+  <ParamField path="commands" type="array">
+    Environment variables for terraform commands.
+  </ParamField>
+</ParamField>
+
+<ParamField path="workflow_configuration" type="object">
+  Triggers for workflow execution.
+  
+  <ParamField path="on_pull_request_pushed" type="array" default='["digger plan"]'>
+    Commands to run when PR is updated.
+  </ParamField>
+  
+  <ParamField path="on_pull_request_closed" type="array" default='["digger unlock"]'>
+    Commands to run when PR is closed.
+  </ParamField>
+  
+  <ParamField path="on_commit_to_default" type="array" default='["digger unlock"]'>
+    Commands to run on commit to default branch.
+  </ParamField>
+  
+  <ParamField path="on_pull_request_to_draft" type="array" default="[]">
+    Commands to run when PR is converted to draft.
+  </ParamField>
+  
+  <ParamField path="skip_merge_check" type="boolean" default="false">
+    Skip checking if PR is mergeable before apply.
+  </ParamField>
+</ParamField>
+
+### Workflow Steps
+
+Steps can be simple strings or objects:
+
+```yaml
+steps:
+  # Simple step
+  - init
+  - plan
+  
+  # Step with extra arguments
+  - init:
+      extra_args: ["-upgrade"]
+  - plan:
+      extra_args: ["-out=plan.tfplan"]
+  
+  # Custom shell command
+  - run: echo "Running custom command"
+    shell: bash
+```
+
+### Environment Variables
+
+```yaml
+env_vars:
+  state:
+    - name: TF_VAR_environment
+      value: production
+    - name: AWS_PROFILE
+      value_from: AWS_PROFILE_SECRET
+  commands:
+    - name: TF_LOG
+      value: DEBUG
+```
+
+## Project Generation
+
+Automatically discover and create projects:
+
+<ParamField path="generate_projects" type="object">
+  <ParamField path="include" type="string">
+    Glob pattern to include directories.
+  </ParamField>
+  
+  <ParamField path="exclude" type="string">
+    Glob pattern to exclude directories.
+  </ParamField>
+  
+  <ParamField path="terragrunt" type="boolean">
+    Auto-discover Terragrunt projects.
+  </ParamField>
+  
+  <ParamField path="blocks" type="array">
+    Define multiple generation blocks with different patterns.
+  </ParamField>
+</ParamField>
+
+### Generation Blocks
+
+```yaml
+generate_projects:
+  blocks:
+    - include: "environments/prod/*"
+      exclude: "**/modules/**"
+      workflow: production
+      workspace: prod
+      
+    - terragrunt: true
+      root_dir: "terragrunt/"
+      workflow: terragrunt-workflow
+```
+
+### Terragrunt Parsing Configuration
+
+```yaml
+generate_projects:
+  blocks:
+    - terragrunt: true
+      root_dir: "terragrunt/"
+      terragrunt_parsing:
+        autoPlan: true
+        autoMerge: false
+        parallel: true
+        cascadeDependencies: true
+        createProjectName: true
+        createWorkspace: false
+```
+
+<ParamField path="terragrunt_parsing" type="object">
+  <ParamField path="autoPlan" type="boolean">
+    Enable auto-planning for Terragrunt projects.
+  </ParamField>
+  
+  <ParamField path="parallel" type="boolean">
+    Enable parallel execution.
+  </ParamField>
+  
+  <ParamField path="cascadeDependencies" type="boolean">
+    Cascade dependencies through the dependency tree.
+  </ParamField>
+  
+  <ParamField path="createProjectName" type="boolean">
+    Auto-generate project names.
+  </ParamField>
+  
+  <ParamField path="createWorkspace" type="boolean">
+    Auto-create workspaces from directory structure.
+  </ParamField>
+  
+  <ParamField path="ignoreDependencyBlocks" type="boolean">
+    Ignore dependency blocks in terragrunt.hcl.
+  </ParamField>
+  
+  <ParamField path="ignoreParentTerragrunt" type="boolean">
+    Ignore parent terragrunt.hcl files.
+  </ParamField>
+</ParamField>
+
+## Complete Example
+
+```yaml
+# Global configuration
+auto_merge: false
+allow_draft_prs: false
+telemetry: true
+pr_locks: true
+respect_layers: true
+comment_render_mode: group_by_module
+
+# Dependency configuration
+dependency_configuration:
+  mode: soft
+
+# Reporting configuration
+reporting:
+  ai_summary: false
+  comments_enabled: true
+
+# Projects
+projects:
+  - name: network
+    dir: infrastructure/network
+    workspace: prod
+    workflow: production
+    layer: 1
+    include_patterns:
+      - "**/*.tf"
+      - "../modules/network/**"
+    apply_requirements:
+      - approved
+      - mergeable
+    aws_role_to_assume:
+      state: arn:aws:iam::123456789:role/terraform-state
+      command: arn:aws:iam::123456789:role/terraform-exec
+      aws_role_region: us-east-1
+
+  - name: app
+    dir: infrastructure/app
+    workspace: prod
+    workflow: production
+    layer: 2
+    depends_on:
+      - network
+    drift_detection: true
+
+# Workflows
+workflows:
+  production:
+    plan:
+      steps:
+        - init:
+            extra_args: ["-upgrade"]
+        - plan
+    apply:
+      steps:
+        - init
+        - apply:
+            extra_args: ["-auto-approve"]
+    env_vars:
+      state:
+        - name: TF_VAR_environment
+          value: production
+      commands:
+        - name: TF_LOG
+          value: INFO
+    workflow_configuration:
+      on_pull_request_pushed: ["digger plan"]
+      on_pull_request_closed: ["digger unlock"]
+      on_commit_to_default: ["digger unlock"]
+
+# Auto-discovery
+generate_projects:
+  blocks:
+    - include: "environments/*/"
+      exclude: "**/modules/**"
+      workflow: default
+```
+
+## Custom Filename
+
+You can use a custom filename by setting the `DIGGER_FILENAME` environment variable:
+
+```bash
+export DIGGER_FILENAME=custom-digger.yml
+```

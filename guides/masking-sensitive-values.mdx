@@ -1,0 +1,476 @@
+---
+title: "Mask Sensitive Values"
+description: "Prevent secrets and sensitive data from appearing in logs and PR comments"
+---
+
+When running Terraform through CI/CD, sensitive values like credentials, API keys, and secrets can appear in logs and PR comments. Digger and your CI environment provide multiple layers of protection to prevent accidental exposure.
+
+## How Digger Protects Sensitive Data
+
+Digger automatically masks certain patterns in Terraform output:
+
+### Backend Configuration
+
+Credentials passed via backend config flags are automatically redacted:
+
+```bash
+# Original command
+terraform init \
+  -backend-config=access_key=AKIAIOSFODNN7EXAMPLE \
+  -backend-config=secret_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY \
+  -backend-config=token=AQoDYXdzEJr...
+
+# Redacted in logs
+terraform init \
+  -backend-config=access_key=<REDACTED> \
+  -backend-config=secret_key=<REDACTED> \
+  -backend-config=token=<REDACTED>
+```
+
+**Redacted patterns:**
+- `-backend-config=access_key=*`
+- `-backend-config=secret_key=*`  
+- `-backend-config=token=*`
+
+### Source Code Implementation
+
+Digger's redaction logic is in `libs/execution/tf.go`:
+
+```go
+func RedactSecret(s string) string {
+    exps := []*regexp.Regexp{
+        regexp.MustCompile(`\-backend\-config\=access\_key\=(.*)`),
+        regexp.MustCompile(`\-backend\-config\=secret\_key\=(.*)`),
+        regexp.MustCompile(`\-backend\-config\=token\=(.*)`),
+    }
+    for _, e := range exps {
+        x := e.FindStringSubmatch(s)
+        if len(x) > 1 {
+            s = strings.ReplaceAll(s, x[1], "<REDACTED>")
+        }
+    }
+    return s
+}
+```
+
+## Terraform Sensitive Values
+
+Terraform natively supports marking values as sensitive:
+
+### Variable Sensitivity
+
+```hcl
+variable "database_password" {
+  type      = string
+  sensitive = true
+}
+
+variable "api_key" {
+  type      = string
+  sensitive = true
+  description = "API key for external service"
+}
+```
+
+When variables are marked `sensitive = true`:
+- Values are hidden in plan/apply output
+- Terraform shows `(sensitive value)` instead of actual content
+- JSON plan output marks fields with `"sensitive": true`
+
+### Output Sensitivity
+
+```hcl
+output "database_connection_string" {
+  value     = "postgresql://${var.db_user}:${var.db_password}@${aws_db_instance.main.endpoint}/mydb"
+  sensitive = true
+}
+
+output "api_endpoint" {
+  value = aws_api_gateway_deployment.main.invoke_url
+  # Not sensitive - safe to display
+}
+```
+
+### Resource Attribute Sensitivity
+
+```hcl
+resource "random_password" "db_password" {
+  length  = 32
+  special = true
+}
+
+# Random provider marks password as sensitive by default
+# Access with nonsensitive() only when absolutely necessary
+resource "aws_ssm_parameter" "db_password" {
+  name  = "/myapp/db_password"
+  type  = "SecureString"
+  value = random_password.db_password.result
+}
+```
+
+## GitHub Actions Secret Masking
+
+GitHub Actions automatically masks secrets from logs:
+
+### Using GitHub Secrets
+
+```yaml
+name: Digger Workflow
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  digger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Run Digger
+        uses: diggerhq/digger@latest
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          TF_VAR_api_key: ${{ secrets.API_KEY }}
+```
+
+GitHub Actions:
+- Automatically redacts secret values from logs
+- Shows `***` in place of secret content
+- Protects secrets even if accidentally echoed or printed
+
+### Register Additional Values for Masking
+
+Mask dynamically generated secrets:
+
+```yaml
+- name: Generate token
+  id: generate
+  run: |
+    TOKEN=$(generate-token)
+    echo "::add-mask::$TOKEN"
+    echo "token=$TOKEN" >> $GITHUB_OUTPUT
+
+- name: Use token
+  run: |
+    # This will be masked in logs
+    echo "Token is: ${{ steps.generate.outputs.token }}"
+```
+
+## Best Practices
+
+<Steps>
+
+<Step title="Mark all sensitive variables">
+Always mark variables containing secrets as `sensitive`:
+
+```hcl
+variable "database_password" {
+  type        = string
+  sensitive   = true
+  description = "Password for RDS database"
+}
+
+variable "jwt_secret" {
+  type      = string
+  sensitive = true
+}
+
+variable "encryption_key" {
+  type      = string
+  sensitive = true
+}
+```
+</Step>
+
+<Step title="Use sensitive outputs sparingly">
+Only mark outputs as sensitive when necessary:
+
+```hcl
+# Good - contains credentials
+output "database_url" {
+  value     = "postgresql://${var.db_user}:${var.db_password}@${aws_db_instance.main.endpoint}/db"
+  sensitive = true
+}
+
+# Good - public endpoint
+output "website_url" {
+  value = aws_s3_bucket.website.website_endpoint
+  # Not sensitive
+}
+
+# Avoid - makes debugging harder
+output "instance_id" {
+  value     = aws_instance.main.id
+  sensitive = true  # Usually not necessary
+}
+```
+</Step>
+
+<Step title="Store secrets in secure vaults">
+Use dedicated secret management:
+
+```hcl
+# AWS Secrets Manager
+data "aws_secretsmanager_secret_version" "db_password" {
+  secret_id = "prod/db/password"
+}
+
+resource "aws_db_instance" "main" {
+  password = data.aws_secretsmanager_secret_version.db_password.secret_string
+}
+
+# HashiCorp Vault
+data "vault_generic_secret" "api_key" {
+  path = "secret/api_keys/external_service"
+}
+
+resource "external_service" "main" {
+  api_key = data.vault_generic_secret.api_key.data["key"]
+}
+```
+</Step>
+
+<Step title="Avoid hardcoded secrets">
+**Never commit secrets to Git:**
+
+```hcl
+# Bad - secret in code
+resource "aws_db_instance" "main" {
+  password = "hardcoded_password_123"
+}
+
+# Good - use variables
+resource "aws_db_instance" "main" {
+  password = var.database_password
+}
+
+# Better - use secret manager
+resource "aws_db_instance" "main" {
+  password = data.aws_secretsmanager_secret_version.db_password.secret_string
+}
+```
+</Step>
+
+<Step title="Review plan output before merging">
+Check plans for accidental secret exposure:
+
+1. Review the plan in the PR comment
+2. Look for unexpected credential values
+3. Verify sensitive values show as `(sensitive value)`
+4. Check for secrets in resource names or tags
+</Step>
+
+</Steps>
+
+## Common Pitfalls
+
+<AccordionGroup>
+  <Accordion title="Secrets in resource names">
+    **Problem:**
+    ```hcl
+    resource "aws_s3_bucket" "main" {
+      bucket = "myapp-${var.api_key}-data"  # API key visible in plan
+    }
+    ```
+
+    **Solution:**
+    Use non-sensitive identifiers:
+    ```hcl
+    resource "aws_s3_bucket" "main" {
+      bucket = "myapp-${var.environment}-data"
+      tags = {
+        Environment = var.environment
+      }
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="Secrets in outputs referenced by other resources">
+    **Problem:**
+    ```hcl
+    output "connection_string" {
+      value     = "postgresql://user:${var.password}@host/db"
+      sensitive = true
+    }
+
+    # Other module references it - might expose in plan
+    resource "null_resource" "example" {
+      provisioner "local-exec" {
+        command = "echo ${module.database.connection_string}"
+      }
+    }
+    ```
+
+    **Solution:**
+    Avoid using sensitive outputs in resource definitions that generate plan output.
+  </Accordion>
+
+  <Accordion title="Debug logging exposing secrets">
+    **Problem:**
+    ```hcl
+    resource "null_resource" "debug" {
+      provisioner "local-exec" {
+        command = "echo Database password: ${var.database_password}"
+      }
+    }
+    ```
+
+    **Solution:**
+    Never echo or log sensitive values. Use secure parameter passing:
+    ```hcl
+    resource "null_resource" "setup" {
+      provisioner "local-exec" {
+        command = "./setup.sh"
+        environment = {
+          DB_PASSWORD = var.database_password
+        }
+      }
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="State file contains secrets">
+    **Problem:**
+    Terraform state files contain all resource attributes, including secrets.
+
+    **Solution:**
+    - Encrypt state backend (S3 with KMS, encrypted remote state)
+    - Use strict access controls on state storage
+    - Never commit state files to Git
+    - Enable versioning with lifecycle policies to prevent accidental exposure
+
+    **S3 backend example:**
+    ```hcl
+    terraform {
+      backend "s3" {
+        bucket         = "terraform-state"
+        key            = "prod/terraform.tfstate"
+        region         = "us-east-1"
+        encrypt        = true
+        kms_key_id     = "arn:aws:kms:us-east-1:123456789012:key/..."
+        dynamodb_table = "terraform-locks"
+      }
+    }
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Testing Secret Masking
+
+Verify your masking setup:
+
+<Steps>
+
+<Step title="Test with non-sensitive dummy values">
+```hcl
+variable "test_password" {
+  type      = string
+  sensitive = true
+  default   = "dummy-test-password-123"
+}
+
+resource "null_resource" "test" {
+  triggers = {
+    password = var.test_password
+  }
+}
+```
+
+Run `terraform plan` and verify:
+- Password shows as `(sensitive value)` in output
+- PR comment doesn't reveal the dummy value
+</Step>
+
+<Step title="Check GitHub Actions logs">
+Create a test secret in GitHub:
+1. Settings → Secrets → Actions → New repository secret
+2. Name: `TEST_SECRET`, Value: `test-value-123`
+3. Use in workflow:
+   ```yaml
+   - run: echo "Secret is: ${{ secrets.TEST_SECRET }}"
+   ```
+4. Verify logs show `Secret is: ***`
+</Step>
+
+</Steps>
+
+## Additional Security Layers
+
+### Use Secret Scanning
+
+Enable GitHub secret scanning:
+1. Repository Settings → Security → Code security and analysis
+2. Enable "Secret scanning"
+3. GitHub will alert on committed secrets
+
+### Pre-commit Hooks
+
+Use tools like `detect-secrets` to prevent committing secrets:
+
+```bash
+# Install
+pip install detect-secrets
+
+# Scan repository
+detect-secrets scan > .secrets.baseline
+
+# Add to .pre-commit-config.yaml
+repos:
+  - repo: https://github.com/Yelp/detect-secrets
+    rev: v1.4.0
+    hooks:
+      - id: detect-secrets
+        args: ['--baseline', '.secrets.baseline']
+```
+
+### CI Environment Variables
+
+Never log environment variables that might contain secrets:
+
+```yaml
+# Bad
+- run: env
+- run: printenv
+
+# Good - only print specific safe variables
+- run: echo "Environment: $ENVIRONMENT"
+- run: echo "Region: $AWS_REGION"
+```
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Sensitive value still appears in plan">
+    **Check:**
+    - Variable is marked `sensitive = true`
+    - You're using Terraform 0.14+ (sensitivity was improved)
+    - The value isn't interpolated into a non-sensitive context
+    - Resource provider supports sensitivity (update provider version)
+  </Accordion>
+
+  <Accordion title="GitHub Actions not masking secret">
+    **Solutions:**
+    - Verify secret is registered in repository settings
+    - Secret names are case-sensitive
+    - Multi-line secrets need special handling
+    - Use `::add-mask::` for dynamically generated secrets
+  </Accordion>
+
+  <Accordion title="Backend credentials visible in old PRs">
+    **Action:**
+    - Rotate exposed credentials immediately
+    - Update all references to use new credentials
+    - Delete and re-create PR to clear comment history
+    - Consider using OIDC instead of static credentials
+  </Accordion>
+</AccordionGroup>
+
+## Related Resources
+
+- [Using OIDC](/guides/using-oidc) - Keyless authentication (no static credentials)
+- [Multi-Account AWS](/guides/multi-account-aws) - Secure cross-account access
+- [Terraform Sensitive Data](https://www.terraform.io/language/values/variables#suppressing-values-in-cli-output)
+- [GitHub Actions Secrets](https://docs.github.com/en/actions/security-guides/encrypted-secrets)

@@ -1,0 +1,454 @@
+---
+title: "Azure Setup"
+description: "Configure Digger with Azure service principals, OIDC authentication, and Blob Storage for locking"
+---
+
+This guide covers Azure-specific setup for Digger, including authentication methods, service principal configuration, and storage account setup for locking.
+
+## Prerequisites
+
+- Azure subscription
+- Azure Active Directory (Entra ID) access
+- GitHub repository with Terraform code
+
+## Authentication Methods
+
+Digger supports two authentication methods with Azure:
+
+1. **Service Principal with Client Secret** - Static credentials
+2. **OIDC with Federated Credentials (Recommended)** - No static credentials
+
+## OIDC Authentication (Recommended)
+
+<Steps>
+
+### Create App Registration
+
+1. Go to **Azure Active Directory** → **App registrations**
+2. Click **New registration**
+3. Name: `digger-github-actions`
+4. Click **Register**
+5. Note the **Application (client) ID** and **Directory (tenant) ID**
+
+### Configure Federated Credentials
+
+1. In your app registration, go to **Certificates & secrets**
+2. Click **Federated credentials** tab
+3. Click **Add credential**
+4. Select **GitHub Actions deploying Azure resources**
+5. Fill in:
+   - Organization: Your GitHub organization
+   - Repository: Your repository name
+   - Entity type: **Pull request** (for PR-based workflows)
+6. Name: `github-pr-credential`
+7. Click **Add**
+
+### Assign Azure Roles
+
+1. Go to your **Subscription**
+2. Click **Access Control (IAM)**
+3. Click **Add** → **Add role assignment**
+4. Select **Contributor** role (or more specific roles based on your needs)
+5. Click **Next**
+6. Click **Select members**
+7. Search for `digger-github-actions`
+8. Click **Select** → **Review + assign**
+
+### Note Required IDs
+
+Collect these values for GitHub secrets:
+- **Client ID**: Application (client) ID from app registration
+- **Tenant ID**: Directory (tenant) ID from app registration  
+- **Subscription ID**: From your Azure subscription overview
+
+### Add Secrets to GitHub
+
+1. Go to repository **Settings** → **Secrets and variables** → **Actions**
+2. Add these secrets:
+   - `AZURE_CLIENT_ID`
+   - `AZURE_TENANT_ID`
+   - `AZURE_SUBSCRIPTION_ID`
+
+### Configure GitHub Actions Workflow
+
+From `action.yml:364-370`:
+
+```yaml
+name: Digger Workflow
+
+on:
+  pull_request:
+    branches: ["main"]
+    types: [opened, synchronize, reopened, closed]
+  issue_comment:
+    types: [created]
+
+jobs:
+  digger:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write      # Required for OIDC
+      pull-requests: write
+      issues: read
+
+    steps:
+      - name: digger run
+        uses: diggerhq/digger@vLatest
+        with:
+          setup-azure: true
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+        env:
+          GITHUB_CONTEXT: ${{ toJson(github) }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+</Steps>
+
+## Service Principal with Client Secret
+
+<Warning>
+Client secrets are long-lived credentials. OIDC is recommended for better security.
+</Warning>
+
+<Steps>
+
+### Create App Registration
+
+From source `ce/azure-specific/azure.mdx:19-31`:
+
+1. Go to **Azure Active Directory** → **App registrations**
+2. Click **New registration**
+3. Name: `digger-ci`
+4. Click **Register**
+5. Note the **Directory (Tenant) ID**
+6. Note the **Application (Client) ID**
+
+### Create Client Secret
+
+1. Go to **Certificates and secrets**
+2. Click **New client secret**
+3. Add description: `Digger GitHub Actions`
+4. Select expiration period
+5. Click **Add**
+6. **Copy the secret value immediately** (it won't be shown again)
+
+### Assign Subscription Role
+
+1. Go to your **Subscription**
+2. Select **Access Control (IAM)**
+3. Click **Add** → **Add role assignment**
+4. Select **Contributor** role
+5. Assign to your service principal
+6. Note your **Subscription ID**
+
+### Add Secrets to GitHub
+
+From `ce/azure-specific/azure.mdx:36-50`:
+
+1. Go to repository **Settings** → **Secrets and variables** → **Actions**
+2. Add these secrets:
+   - `ARM_CLIENT_ID` - Application (Client) ID
+   - `ARM_TENANT_ID` - Directory (Tenant) ID
+   - `ARM_CLIENT_SECRET` - Client secret value
+   - `ARM_SUBSCRIPTION_ID` - Subscription ID
+
+### Configure Workflow
+
+From `ce/azure-specific/azure.mdx:67-108`:
+
+```yaml
+name: Digger Azure Workflow
+
+on:
+  pull_request:
+    branches: ["main"]
+    types: [opened, synchronize, reopened, closed]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: digger run
+        uses: diggerhq/digger@vLatest
+        with:
+          setup-azure: true
+          azure-client-id: ${{ secrets.ARM_CLIENT_ID }}
+          azure-tenant-id: ${{ secrets.ARM_TENANT_ID }}
+          azure-subscription-id: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+        env:
+          GITHUB_CONTEXT: ${{ toJson(github) }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARM_CLIENT_ID: ${{ secrets.ARM_CLIENT_ID }}
+          ARM_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}
+          ARM_TENANT_ID: ${{ secrets.ARM_TENANT_ID }}
+          ARM_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+```
+
+</Steps>
+
+## Azure Blob Storage for Locking
+
+<Note>
+This setup is only required for backendless mode (`no-backend: true`). With the OpenTaco backend, locks are stored in the database.
+</Note>
+
+<Steps>
+
+### Create Storage Account
+
+From `ce/azure-specific/azure.mdx:9-15`:
+
+1. Go to **Storage Accounts**
+2. Click **Create**
+3. Fill in:
+   - Resource group: Select or create new
+   - Storage account name: `diggerlocks` (must be globally unique)
+   - Region: Choose your region
+   - Performance: Standard
+   - Redundancy: LRS (or higher based on needs)
+4. Click **Review** → **Create**
+5. Wait for deployment to complete
+
+### Get Connection String
+
+1. Click **Go to resource**
+2. Go to **Access keys** (in the left sidebar)
+3. Click **Show** next to **Connection string** for key1
+4. Copy the connection string
+
+<Warning>
+Store the connection string securely. It provides full access to the storage account.
+</Warning>
+
+### Add Connection String to GitHub
+
+1. Go to repository **Settings** → **Secrets and variables** → **Actions**
+2. Add secret named `DIGGER_AZURE_CONNECTION_STRING` with the connection string value
+
+### Configure Workflow for Locking
+
+From `ce/azure-specific/azure.mdx:96-108`:
+
+```yaml
+steps:
+  - name: digger run
+    uses: diggerhq/digger@vLatest
+    with:
+      setup-azure: true
+    env:
+      GITHUB_CONTEXT: ${{ toJson(github) }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      LOCK_PROVIDER: azure
+      DIGGER_AZURE_AUTH_METHOD: CONNECTION_STRING
+      DIGGER_AZURE_CONNECTION_STRING: ${{ secrets.DIGGER_AZURE_CONNECTION_STRING }}
+      ARM_CLIENT_ID: ${{ secrets.ARM_CLIENT_ID }}
+      ARM_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}
+      ARM_TENANT_ID: ${{ secrets.ARM_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+```
+
+</Steps>
+
+## Azure Blob Storage for Plans
+
+Store Terraform plans in Azure Blob Storage for collaboration and audit trails.
+
+### Create Storage Container
+
+```bash
+# Using Azure CLI
+az storage container create \
+  --name terraform-plans \
+  --account-name diggerlocks \
+  --auth-mode login
+```
+
+Or via the portal:
+
+1. Go to your storage account
+2. Click **Containers** (under Data storage)
+3. Click **+ Container**
+4. Name: `terraform-plans`
+5. Public access level: Private
+6. Click **Create**
+
+### Configure Workflow
+
+From `action.yml:151-156`:
+
+```yaml
+steps:
+  - name: digger run
+    uses: diggerhq/digger@vLatest
+    with:
+      setup-azure: true
+      upload-plan-destination: "azure"
+      upload-plan-destination-azure-container: "terraform-plans"
+      upload-plan-destination-azure-storage-account: "diggerlocks"
+```
+
+## Permissions
+
+### Terraform State Access
+
+For reading/writing Terraform state from Azure Storage:
+
+- **Storage Blob Data Contributor** on the storage account
+
+```bash
+az role assignment create \
+  --role "Storage Blob Data Contributor" \
+  --assignee <client-id> \
+  --scope /subscriptions/<subscription-id>/resourceGroups/<rg-name>/providers/Microsoft.Storage/storageAccounts/<storage-account>
+```
+
+### Infrastructure Provisioning
+
+Assign roles based on resources your Terraform manages:
+
+```bash
+# Contributor at subscription level (broad access)
+az role assignment create \
+  --role "Contributor" \
+  --assignee <client-id> \
+  --scope /subscriptions/<subscription-id>
+
+# Or more specific roles
+az role assignment create \
+  --role "Virtual Machine Contributor" \
+  --assignee <client-id> \
+  --scope /subscriptions/<subscription-id>/resourceGroups/<rg-name>
+```
+
+<Warning>
+Follow the principle of least privilege. Grant only the permissions your Terraform code requires.
+</Warning>
+
+## Complete Example
+
+From `ce/azure-specific/azure.mdx:53-108`, here's a complete workflow:
+
+```yaml
+name: Digger Azure Workflow
+
+on:
+  pull_request:
+    branches: ["main"]
+    types: [opened, synchronize, reopened, closed]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: digger run
+        uses: diggerhq/digger@vLatest
+        with:
+          setup-azure: true
+          azure-client-id: ${{ secrets.ARM_CLIENT_ID }}
+          azure-tenant-id: ${{ secrets.ARM_TENANT_ID }}
+          azure-subscription-id: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+          upload-plan-destination: "azure"
+          upload-plan-destination-azure-container: "terraform-plans"
+          upload-plan-destination-azure-storage-account: "diggerlocks"
+          setup-terraform: true
+        env:
+          GITHUB_CONTEXT: ${{ toJson(github) }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LOCK_PROVIDER: azure
+          DIGGER_AZURE_AUTH_METHOD: CONNECTION_STRING
+          DIGGER_AZURE_CONNECTION_STRING: ${{ secrets.DIGGER_AZURE_CONNECTION_STRING }}
+          ARM_CLIENT_ID: ${{ secrets.ARM_CLIENT_ID }}
+          ARM_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}
+          ARM_TENANT_ID: ${{ secrets.ARM_TENANT_ID }}
+          ARM_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+```
+
+## digger.yml Configuration
+
+From `ce/azure-specific/azure.mdx:53-61`, create `digger.yml` in your repository:
+
+```yaml
+projects:
+  - name: infra-prod
+    dir: prod
+    workflow: default
+```
+
+## Validation
+
+After setup, create a test PR:
+
+1. Make any change to your Terraform code (e.g., add a blank line)
+2. Create a pull request
+3. The action should start automatically
+4. You should see a comment in the PR:
+   ```
+   Project {org}/{repo}#infra-prod has been locked by PR #1
+   ```
+
+From `ce/azure-specific/azure.mdx:110-118`.
+
+## Troubleshooting
+
+### OIDC Authentication Failures
+
+**Error**: `AADSTS70021: No matching federated identity record found`
+
+**Solution**: Verify the federated credential configuration:
+- Check that the GitHub organization and repository name match exactly
+- Ensure the entity type matches your workflow trigger (e.g., Pull Request)
+- Verify `id-token: write` permission is set in the workflow
+
+### Storage Account Access Denied
+
+**Error**: `AuthorizationFailure: The client does not have authorization to perform action`
+
+**Solution**: Grant the **Storage Blob Data Contributor** role:
+
+```bash
+az role assignment create \
+  --role "Storage Blob Data Contributor" \
+  --assignee ${{ secrets.ARM_CLIENT_ID }} \
+  --scope /subscriptions/${{ secrets.ARM_SUBSCRIPTION_ID }}/resourceGroups/<rg>/providers/Microsoft.Storage/storageAccounts/<account>
+```
+
+### Connection String Issues
+
+**Error**: `Invalid connection string format`
+
+**Solution**: Ensure you copied the full connection string including `DefaultEndpointsProtocol=https;...` and that no extra spaces or newlines were added.
+
+### Missing Workflow Permissions
+
+**Error**: `Resource not accessible by integration`
+
+**Solution**: Enable Read and write permissions:
+
+1. Go to repository **Settings** → **Actions** → **General**
+2. Under **Workflow permissions**, select **Read and write permissions**
+3. Click **Save**
+
+## Next Steps
+
+- [Configure GitHub Actions workflow](/setup/github-actions)
+- [Set up drift detection](/features/drift-detection)
+- [Configure Azure DevOps locking methods](/ce/azure-specific/azure-devops-locking-connection-methods) (for Azure DevOps users)

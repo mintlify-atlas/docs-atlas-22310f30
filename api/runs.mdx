@@ -1,0 +1,314 @@
+---
+title: 'Runs API'
+description: 'Access and manage infrastructure run history'
+---
+
+## List Runs for Project
+
+Retrieve all runs for a specific project.
+
+```bash
+GET /repos/:repo/projects/:project/runs
+```
+
+### Path Parameters
+
+<ParamField path="repo" type="string" required>
+  Repository name
+</ParamField>
+
+<ParamField path="project" type="string" required>
+  Project name
+</ParamField>
+
+### Headers
+
+<ParamField header="Authorization" type="string" required>
+  Bearer token for authentication
+</ParamField>
+
+### Response
+
+Returns an array of run objects.
+
+<ResponseField name="id" type="integer">
+  Unique run identifier
+</ResponseField>
+
+<ResponseField name="status" type="string">
+  Run status: `Queued`, `Pending Plan`, `Running Plan`, `Pending Approval`, `Approved`, `Pending Apply`, `Running Apply`, `Succeeded`, or `Failed`
+</ResponseField>
+
+<ResponseField name="type" type="string">
+  Run type: `Plan and Apply` or `Plan Only`
+</ResponseField>
+
+<ResponseField name="is_approved" type="boolean">
+  Whether the run has been approved
+</ResponseField>
+
+<ResponseField name="approval_author" type="string">
+  Username of the person who approved the run
+</ResponseField>
+
+<ResponseField name="approval_date" type="string">
+  Timestamp when the run was approved
+</ResponseField>
+
+<ResponseField name="last_activity_time_stamp" type="string">
+  Timestamp of the last activity
+</ResponseField>
+
+<ResponseField name="plan_stage" type="object">
+  Details about the plan stage
+  
+  <ResponseField name="digger_job_id" type="string">
+    Job ID for the plan operation
+  </ResponseField>
+  
+  <ResponseField name="status" type="string">
+    Status of the plan job
+  </ResponseField>
+  
+  <ResponseField name="workflow_run_url" type="string">
+    URL to the workflow run
+  </ResponseField>
+  
+  <ResponseField name="resources_created" type="integer">
+    Number of resources to be created
+  </ResponseField>
+  
+  <ResponseField name="resources_updated" type="integer">
+    Number of resources to be updated
+  </ResponseField>
+  
+  <ResponseField name="resources_deleted" type="integer">
+    Number of resources to be deleted
+  </ResponseField>
+</ResponseField>
+
+<ResponseField name="apply_stage" type="object">
+  Details about the apply stage (same structure as plan_stage)
+</ResponseField>
+
+### Example Request
+
+```bash
+curl -X GET \
+  https://your-digger-instance.com/repos/mycompany%2Finfrastructure/projects/production-infra/runs \
+  -H "Authorization: Bearer t:your-token"
+```
+
+### Example Response
+
+```json
+[
+  {
+    "id": 1,
+    "status": "Succeeded",
+    "type": "Plan and Apply",
+    "is_approved": true,
+    "approval_author": "john.doe",
+    "approval_date": "2026-03-03T10:15:00Z",
+    "last_activity_time_stamp": "2026-03-03T10:30:00Z",
+    "plan_stage": {
+      "digger_job_id": "job-123-plan",
+      "status": "succeeded",
+      "workflow_run_url": "https://github.com/mycompany/infrastructure/actions/runs/123",
+      "resources_created": 2,
+      "resources_updated": 1,
+      "resources_deleted": 0,
+      "last_activity_timestamp": "2026-03-03T10:20:00Z"
+    },
+    "apply_stage": {
+      "digger_job_id": "job-123-apply",
+      "status": "succeeded",
+      "workflow_run_url": "https://github.com/mycompany/infrastructure/actions/runs/124",
+      "resources_created": 2,
+      "resources_updated": 1,
+      "resources_deleted": 0,
+      "last_activity_timestamp": "2026-03-03T10:30:00Z"
+    }
+  }
+]
+```
+
+## Get Run Details
+
+Retrieve details for a specific run.
+
+```bash
+GET /runs/:run_id
+```
+
+This endpoint is not directly exposed in the API but runs are accessible through the project runs endpoint.
+
+## Approve Run
+
+Approve a run that is pending approval.
+
+```bash
+POST /runs/:run_id/approve
+```
+
+This endpoint is used internally and may require additional authentication.
+
+### Path Parameters
+
+<ParamField path="run_id" type="integer" required>
+  The unique identifier of the run to approve
+</ParamField>
+
+### Headers
+
+<ParamField header="Authorization" type="string" required>
+  Bearer token for authentication
+</ParamField>
+
+### Response
+
+Returns the updated run object with `is_approved: true`.
+
+### Example Request
+
+```bash
+curl -X POST \
+  https://your-digger-instance.com/runs/123/approve \
+  -H "Authorization: Bearer t:your-token"
+```
+
+### Example Response
+
+```json
+{
+  "id": 123,
+  "status": "Approved",
+  "is_approved": true,
+  "approval_author": "john.doe",
+  "approval_date": "2026-03-03T10:30:00Z"
+}
+```
+
+## Set Job Status
+
+Update the status of a job within a run. This endpoint is primarily used by the Digger CLI.
+
+```bash
+POST /repos/:repo/projects/:projectName/jobs/:jobId/set-status
+```
+
+### Path Parameters
+
+<ParamField path="repo" type="string" required>
+  Repository name
+</ParamField>
+
+<ParamField path="projectName" type="string" required>
+  Project name
+</ParamField>
+
+<ParamField path="jobId" type="string" required>
+  Job identifier
+</ParamField>
+
+### Headers
+
+<ParamField header="Authorization" type="string" required>
+  Bearer token for authentication (typically CLI token)
+</ParamField>
+
+### Body Parameters
+
+<ParamField body="status" type="string" required>
+  Job status: `created`, `triggered`, `started`, `succeeded`, or `failed`
+</ParamField>
+
+<ParamField body="timestamp" type="string" required>
+  ISO 8601 timestamp of the status update
+</ParamField>
+
+<ParamField body="terraform_output" type="string">
+  Terraform command output
+</ParamField>
+
+<ParamField body="job_summary" type="object">
+  Summary of resources changes
+  
+  <ParamField body="resources_created" type="integer">
+    Number of resources created
+  </ParamField>
+  
+  <ParamField body="resources_updated" type="integer">
+    Number of resources updated
+  </ParamField>
+  
+  <ParamField body="resources_deleted" type="integer">
+    Number of resources deleted
+  </ParamField>
+</ParamField>
+
+<ParamField body="job_plan_footprint" type="object">
+  Detailed plan footprint information
+</ParamField>
+
+<ParamField body="pr_comment_url" type="string">
+  URL to the PR comment
+</ParamField>
+
+<ParamField body="pr_comment_id" type="string">
+  PR comment identifier
+</ParamField>
+
+<ParamField body="workflow_url" type="string">
+  URL to the workflow run
+</ParamField>
+
+### Example Request
+
+```bash
+curl -X POST \
+  https://your-digger-instance.com/repos/mycompany%2Finfrastructure/projects/production-infra/jobs/job-123/set-status \
+  -H "Authorization: Bearer cli:your-cli-token" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "status": "succeeded",
+    "timestamp": "2026-03-03T10:30:00Z",
+    "terraform_output": "Plan: 2 to add, 1 to change, 0 to destroy.",
+    "job_summary": {
+      "resources_created": 2,
+      "resources_updated": 1,
+      "resources_deleted": 0
+    },
+    "workflow_url": "https://github.com/mycompany/infrastructure/actions/runs/123"
+  }'
+```
+
+### Example Response
+
+```json
+{
+  "id": "batch-123",
+  "status": "succeeded",
+  "jobs": [
+    {
+      "digger_job_id": "job-123",
+      "status": "succeeded",
+      "project_name": "production-infra"
+    }
+  ]
+}
+```
+
+## Run Statuses
+
+Runs progress through the following statuses:
+
+1. **Queued** - Run is queued for execution
+2. **Pending Plan** - Waiting to start plan phase
+3. **Running Plan** - Plan phase is executing
+4. **Pending Approval** - Plan complete, waiting for approval
+5. **Approved** - Run has been approved
+6. **Pending Apply** - Waiting to start apply phase
+7. **Running Apply** - Apply phase is executing
+8. **Succeeded** - Run completed successfully
+9. **Failed** - Run failed during execution

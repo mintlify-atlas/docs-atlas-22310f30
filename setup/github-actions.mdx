@@ -1,0 +1,307 @@
+---
+title: "Setup Digger with GitHub Actions"
+description: "Configure the Digger GitHub Action workflow to automate Terraform operations in your repository"
+---
+
+This guide walks through setting up Digger with GitHub Actions to automate Terraform workflows in your pull requests.
+
+## Prerequisites
+
+- GitHub repository with Terraform code
+- GitHub Actions enabled for your repository
+- Cloud provider credentials (AWS, GCP, or Azure)
+
+## Workflow Configuration
+
+<Steps>
+
+### Create the workflow file
+
+Create a file at `.github/workflows/digger.yml` in your repository:
+
+```yaml
+name: Digger Workflow
+
+on:
+  pull_request:
+    branches: ["main"]
+    types: [opened, synchronize, reopened, closed]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      run_name:
+        required: false
+      spec:
+        required: true
+
+run-name: '${{inputs.run_name}}'
+
+jobs:
+  digger:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write      # required to merge PRs
+      id-token: write      # required for OIDC authentication
+      pull-requests: write # required to post PR comments
+      issues: read         # required to check PR status
+      statuses: write      # required to validate combined PR status
+
+    steps:
+      - name: digger run
+        uses: diggerhq/digger@vLatest
+        with:
+          setup-terraform: true
+          digger-token: ${{ secrets.DIGGER_TOKEN }}
+          digger-organisation: ${{ secrets.DIGGER_ORGANISATION }}
+        env:
+          GITHUB_CONTEXT: ${{ toJson(github) }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+### Configure repository permissions
+
+1. Go to your repository **Settings** → **Actions** → **General**
+2. Under **Workflow permissions**, select **Read and write permissions**
+3. Check **Allow GitHub Actions to create and approve pull requests**
+4. Click **Save**
+
+### Add required secrets
+
+In your repository **Settings** → **Secrets and variables** → **Actions**, add:
+
+- `DIGGER_TOKEN` - Your Digger authentication token
+- `DIGGER_ORGANISATION` - Your Digger organization name
+- Cloud provider credentials (see cloud-specific setup guides)
+
+### Create digger.yml configuration
+
+Create a `digger.yml` file in your repository root:
+
+```yaml
+projects:
+  - name: production
+    dir: ./terraform/production
+    workflow: default
+  - name: staging
+    dir: ./terraform/staging
+    workflow: default
+```
+
+</Steps>
+
+## Action Inputs
+
+The Digger action accepts the following inputs from `action.yml:6-268`:
+
+### Core Configuration
+
+| Input | Description | Required | Default |
+|-------|-------------|----------|--------|
+| `setup-terraform` | Setup Terraform | No | `false` |
+| `terraform-version` | Terraform version | No | `v1.5.5` |
+| `setup-terragrunt` | Setup Terragrunt | No | `false` |
+| `terragrunt-version` | Terragrunt version | No | `v0.73.7` |
+| `setup-opentofu` | Setup OpenTofu | No | `false` |
+| `opentofu-version` | OpenTofu version | No | `v1.6.1` |
+| `setup-pulumi` | Setup Pulumi | No | `false` |
+| `pulumi-version` | Pulumi version | No | `v3.3.0` |
+
+### Digger Configuration
+
+| Input | Description | Required | Default |
+|-------|-------------|----------|--------|
+| `digger-token` | Digger authentication token | No | - |
+| `digger-organisation` | Digger organization name | No | - |
+| `digger-hostname` | Digger hostname | No | `https://cloud.digger.dev` |
+| `digger-filename` | Alternative Digger configuration file | No | - |
+| `digger-version` | Pre-compiled Digger CLI version (vX.Y.Z) | No | - |
+| `no-backend` | Run CLI-only without orchestrator backend | No | `false` |
+
+### Workflow Behavior
+
+| Input | Description | Required | Default |
+|-------|-------------|----------|--------|
+| `mode` | Workflow mode: `manual`, `drift-detection` | No | - |
+| `command` | Command to run: `digger plan`, `digger apply` | No | - |
+| `project` | Project name for manual mode | No | - |
+| `reporting-strategy` | `comments_per_run` or `latest_run_comment` | No | `comments_per_run` |
+| `post-plans-as-one-comment` | Post all plans as one comment | No | `false` |
+
+### Cloud Provider Setup
+
+See the respective cloud provider setup guides:
+
+- [AWS Setup](/setup/aws)
+- [GCP Setup](/setup/gcp)
+- [Azure Setup](/setup/azure)
+
+## Advanced Configuration
+
+### Custom Binary Mode
+
+The action supports three binary modes (determined in `action.yml:282-304`):
+
+<CodeGroup>
+
+```yaml Local Development
+steps:
+  - name: digger run
+    uses: diggerhq/digger@vLatest
+    with:
+      local-dev-mode: true
+      local-dev-cli-path: "/path/to/digger"
+```
+
+```yaml Prebuilt Release
+steps:
+  - name: digger run
+    uses: diggerhq/digger@vLatest
+    with:
+      digger-version: "v1.2.3"
+      digger-os: "Linux"
+      digger-arch: "X64"
+```
+
+```yaml Build from Source
+steps:
+  - name: digger run
+    uses: diggerhq/digger@develop
+    # Builds from source when action_ref is not a version tag
+```
+
+</CodeGroup>
+
+### Caching Dependencies
+
+Speed up workflows by caching Terraform providers:
+
+<CodeGroup>
+
+```yaml GitHub Actions Cache
+steps:
+  - name: digger run
+    uses: diggerhq/digger@vLatest
+    with:
+      cache-dependencies: true
+      terraform-cache-dir: "${{github.workspace}}/cache"
+```
+
+```yaml S3 Cache
+steps:
+  - name: digger run
+    uses: diggerhq/digger@vLatest
+    with:
+      cache-dependencies-s3: true
+      cache-dependencies-s3-bucket: "my-terraform-cache"
+      cache-dependencies-s3-bucket-prefix: "cache"
+      cache-dependencies-s3-region: "us-east-1"
+```
+
+</CodeGroup>
+
+### Plan Upload Destinations
+
+Store Terraform plans in cloud storage:
+
+<CodeGroup>
+
+```yaml AWS S3
+with:
+  upload-plan-destination: "aws"
+  upload-plan-destination-s3-bucket: "my-plans-bucket"
+  upload-plan-destination-s3-encryption-enabled: "true"
+  upload-plan-destination-s3-encryption-type: "KMS"
+  upload-plan-destination-s3-encryption-kms-key-id: "arn:aws:kms:..."
+```
+
+```yaml GCP Storage
+with:
+  upload-plan-destination: "gcp"
+  upload-plan-destination-gcp-bucket: "my-plans-bucket"
+```
+
+```yaml Azure Blob Storage
+with:
+  upload-plan-destination: "azure"
+  upload-plan-destination-azure-container: "plans"
+  upload-plan-destination-azure-storage-account: "myaccount"
+```
+
+```yaml GitHub Artifacts
+with:
+  upload-plan-destination: "github"
+```
+
+</CodeGroup>
+
+## Enterprise Features
+
+### Enterprise Edition
+
+To use the Enterprise Edition CLI:
+
+```yaml
+steps:
+  - name: digger run
+    uses: diggerhq/digger@vLatest
+    with:
+      ee: true
+      digger-private-key: ${{ secrets.DIGGER_PRIVATE_KEY }}
+```
+
+### FIPS 140 Compliance
+
+For FIPS 140-2 compliant builds:
+
+```yaml
+steps:
+  - name: digger run
+    uses: diggerhq/digger@vLatest
+    with:
+      fips: true
+```
+
+## Security Tools
+
+### Checkov Integration
+
+Run Checkov security scanning:
+
+```yaml
+steps:
+  - name: digger run
+    uses: diggerhq/digger@vLatest
+    with:
+      setup-checkov: true
+      checkov-version: "3.2.22"
+```
+
+## Troubleshooting
+
+### Workflow not triggering
+
+- Ensure GitHub Actions is enabled in repository settings
+- Check that workflow permissions are set correctly
+- Verify the workflow file is in `.github/workflows/`
+
+### Permission errors
+
+- Confirm **Read and write permissions** are enabled
+- Check that all required permissions are set in the workflow `permissions` block
+
+### Binary download failures
+
+If the prebuilt binary fails to download:
+
+1. Check that the specified `digger-version` exists in [releases](https://github.com/diggerhq/digger/releases)
+2. Verify the `digger-os` and `digger-arch` combination is supported
+3. Try a different release version or use `build` mode
+
+## Next Steps
+
+- [Configure AWS credentials](/setup/aws)
+- [Configure GCP credentials](/setup/gcp)
+- [Configure Azure credentials](/setup/azure)
+- [Set up drift detection](/features/drift-detection)
+- [Configure PR automation](/features/pr-automation)

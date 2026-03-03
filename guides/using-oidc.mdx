@@ -1,0 +1,406 @@
+---
+title: "OIDC Authentication Setup"
+description: "Configure OpenID Connect for secure, keyless authentication between your CI/CD and AWS"
+---
+
+OpenID Connect (OIDC) allows your CI/CD pipeline to authenticate with AWS without storing long-lived credentials. GitHub Actions and other CI providers can exchange short-lived tokens with AWS, following security best practices.
+
+## Why Use OIDC?
+
+**Benefits over static credentials:**
+- **No long-lived secrets** - Tokens expire automatically
+- **Automatic rotation** - New tokens issued for each workflow run
+- **Fine-grained access** - Scope access by repository, branch, or environment
+- **Audit trail** - CloudTrail logs show which workflows assumed which roles
+- **Reduced attack surface** - No credentials stored in GitHub Secrets
+
+## Architecture
+
+```
+┌─────────────────┐         ┌──────────────┐         ┌─────────────┐
+│ GitHub Actions  │────1───▶│ GitHub OIDC  │────2───▶│  AWS STS    │
+│   Workflow      │         │  Provider    │         │             │
+└─────────────────┘         └──────────────┘         └─────────────┘
+         │                                                    │
+         │                                                    │
+         └────────────────3. Assume Role─────────────────────┘
+                           (with temp creds)
+```
+
+1. Workflow requests OIDC token from GitHub
+2. GitHub issues JWT with workflow metadata (repo, branch, actor)
+3. AWS STS validates token and issues temporary credentials
+
+<Steps>
+
+<Step title="Create OIDC provider in AWS">
+In your AWS account, create an OIDC identity provider for GitHub Actions.
+
+**AWS Console:**
+1. Navigate to IAM → Identity providers → Add provider
+2. Select **OpenID Connect**
+3. Configure:
+   - Provider URL: `https://token.actions.githubusercontent.com`
+   - Audience: `sts.amazonaws.com`
+4. Click **Add provider**
+
+**AWS CLI:**
+```bash
+aws iam create-open-id-connect-provider \
+  --url https://token.actions.githubusercontent.com \
+  --client-id-list sts.amazonaws.com \
+  --thumbprint-list 6938fd4d98bab03faadb97b34396831e3780aea1
+```
+
+<Note>
+The thumbprint is GitHub's current certificate fingerprint. It rarely changes, but verify at [GitHub's documentation](https://docs.github.com/en/actions/deployment/security-hardening-your-deployments/configuring-openid-connect-in-amazon-web-services).
+</Note>
+</Step>
+
+<Step title="Create IAM role with trust policy">
+Create an IAM role that trusts GitHub's OIDC provider.
+
+**Basic trust policy:**
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "Federated": "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
+      },
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+          "token.actions.githubusercontent.com:sub": "repo:your-org/your-repo:ref:refs/heads/main"
+        }
+      }
+    }
+  ]
+}
+```
+
+**Flexible trust policy** (any branch):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "Federated": "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
+      },
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
+        },
+        "StringLike": {
+          "token.actions.githubusercontent.com:sub": "repo:your-org/your-repo:*"
+        }
+      }
+    }
+  ]
+}
+```
+
+**Environment-specific trust policy:**
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "Federated": "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
+      },
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
+        },
+        "StringLike": {
+          "token.actions.githubusercontent.com:sub": "repo:your-org/your-repo:environment:production"
+        }
+      }
+    }
+  ]
+}
+```
+
+Replace `123456789012` with your AWS account ID and `your-org/your-repo` with your repository.
+</Step>
+
+<Step title="Attach permissions policy">
+Attach an IAM policy granting the necessary permissions.
+
+**Example for Terraform with S3 backend:**
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject",
+        "s3:ListBucket"
+      ],
+      "Resource": [
+        "arn:aws:s3:::terraform-state-bucket",
+        "arn:aws:s3:::terraform-state-bucket/*"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:PutItem",
+        "dynamodb:GetItem",
+        "dynamodb:DeleteItem"
+      ],
+      "Resource": "arn:aws:dynamodb:us-east-1:123456789012:table/terraform-locks"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "sts:AssumeRole"
+      ],
+      "Resource": [
+        "arn:aws:iam::*:role/digger-*"
+      ]
+    }
+  ]
+}
+```
+
+This allows:
+- S3 state backend access
+- DynamoDB state locking
+- Assuming other roles (for multi-account setups)
+</Step>
+
+<Step title="Configure GitHub Actions workflow">
+Update your workflow to use OIDC authentication.
+
+```yaml
+name: Digger Workflow
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  digger:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write  # Required for OIDC token
+      contents: read
+      pull-requests: write
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/github-actions-digger-role
+          aws-region: us-east-1
+          # Optional: specify session name for CloudTrail
+          role-session-name: GitHubActions-${{ github.run_id }}
+      
+      - name: Run Digger
+        uses: diggerhq/digger@latest
+        with:
+          digger-token: ${{ secrets.DIGGER_TOKEN }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+**Key configuration:**
+- `permissions.id-token: write` - Required to request OIDC token
+- `role-to-assume` - ARN of the IAM role created in Step 2
+- `aws-region` - Region for STS calls
+</Step>
+
+<Step title="Test the setup">
+Create a test PR to verify OIDC authentication:
+
+1. Make a small change to your Terraform code
+2. Open a PR
+3. Check the Actions workflow log for:
+
+```
+Configuring AWS credentials
+✓ Successfully assumed role arn:aws:iam::123456789012:role/github-actions-digger-role
+```
+
+4. Verify Digger can access your state backend and run `terraform plan`
+</Step>
+
+</Steps>
+
+## Multi-Account Setup with OIDC
+
+Combine OIDC with Digger's multi-account role assumption:
+
+```yaml
+# digger.yml
+projects:
+  - name: dev
+    dir: ./dev
+    aws_role_to_assume:
+      aws_role_region: us-east-1
+      command: "arn:aws:iam::111111111111:role/digger-dev"
+  
+  - name: prod
+    dir: ./prod
+    aws_role_to_assume:
+      aws_role_region: us-west-2
+      command: "arn:aws:iam::333333333333:role/digger-prod"
+```
+
+**Workflow:**
+1. GitHub Actions assumes base role via OIDC
+2. Base role has permission to assume dev/prod roles
+3. Digger assumes environment-specific roles for each project
+
+## Available JWT Claims
+
+GitHub's OIDC token includes these claims you can use in trust policies:
+
+| Claim | Example | Use Case |
+|-------|---------|----------|
+| `sub` | `repo:octo-org/octo-repo:ref:refs/heads/main` | Restrict by repository and branch |
+| `aud` | `sts.amazonaws.com` | Validate token audience |
+| `repository` | `octo-org/octo-repo` | Match repository name |
+| `repository_owner` | `octo-org` | Restrict by organization |
+| `ref` | `refs/heads/main` | Restrict by branch/tag |
+| `environment` | `production` | Restrict by GitHub environment |
+| `actor` | `octocat` | Restrict by user who triggered workflow |
+| `workflow` | `Deploy to AWS` | Restrict by workflow name |
+
+**Example using multiple claims:**
+
+```json
+{
+  "StringEquals": {
+    "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+    "token.actions.githubusercontent.com:repository_owner": "your-org"
+  },
+  "StringLike": {
+    "token.actions.githubusercontent.com:sub": "repo:your-org/*:environment:production"
+  }
+}
+```
+
+## Advanced: Enhanced Claims with Cognito
+
+For even more granular control, use AWS Cognito Identity to map JWT claims to principal tags:
+
+```yaml
+projects:
+  - name: secure-prod
+    dir: prod
+    aws_role_to_assume:
+      aws_role_region: us-west-2
+      command: "arn:aws:iam::333333333333:role/deployment-role"
+    aws_cognito_oidc:
+      aws_account_id: "333333333333"
+      aws_region: us-east-1
+      cognito_identity_pool_id: "us-east-1:00000000-0000-0000-0000-000000000000"
+      session_duration: 3600
+```
+
+This enables trust policies based on:
+- Branch protection rules
+- Required reviewers
+- Specific workflow files
+- Runner environment (cloud vs self-hosted)
+
+See [Multi-Account AWS Setup](/guides/multi-account-aws#advanced-aws-cognito-oidc-with-enhanced-claims) for implementation details.
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Error: Not authorized to perform sts:AssumeRoleWithWebIdentity">
+    **Common causes:**
+    - OIDC provider not created in AWS
+    - Trust policy doesn't match your repository
+    - Missing `permissions.id-token: write` in workflow
+    - Incorrect audience in trust policy
+
+    **Debug:**
+    - Verify OIDC provider exists: `aws iam list-open-id-connect-providers`
+    - Check trust policy on the role
+    - Ensure workflow has `id-token: write` permission
+  </Accordion>
+
+  <Accordion title="Error: Token audience doesn't match">
+    **Solution:**
+    The `aud` claim in trust policy must be `sts.amazonaws.com`:
+    ```json
+    "StringEquals": {
+      "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="Works for main branch but not feature branches">
+    **Solution:**
+    Use wildcard in `sub` claim:
+    ```json
+    "StringLike": {
+      "token.actions.githubusercontent.com:sub": "repo:your-org/your-repo:*"
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="Session duration too short for long applies">
+    **Solution:**
+    - Increase max session duration on the IAM role (up to 12 hours)
+    - Set `role-duration-seconds` in `configure-aws-credentials` action:
+    ```yaml
+    - uses: aws-actions/configure-aws-credentials@v4
+      with:
+        role-to-assume: arn:aws:iam::123456789012:role/role-name
+        role-duration-seconds: 7200  # 2 hours
+        aws-region: us-east-1
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Security Best Practices
+
+1. **Use specific trust policies** - Restrict to specific repositories, branches, or environments
+2. **Enable CloudTrail** - Audit all AssumeRoleWithWebIdentity calls
+3. **Limit session duration** - Use the shortest practical duration
+4. **Use GitHub environments** - Require approvals for production deployments
+5. **Rotate thumbprints** - Monitor GitHub's OIDC certificate updates
+6. **Principle of least privilege** - Grant only necessary permissions
+
+## Migration from Static Credentials
+
+To migrate from static AWS credentials to OIDC:
+
+1. **Create OIDC provider and role** (Steps 1-3)
+2. **Update workflow** to use `configure-aws-credentials` action
+3. **Test in a non-production environment** first
+4. **Remove AWS credentials from GitHub Secrets** once verified
+5. **Delete old IAM users** that were used for CI/CD
+
+## Related Resources
+
+- [Multi-Account AWS Setup](/guides/multi-account-aws) - Use OIDC with multiple AWS accounts
+- [GitHub OIDC Documentation](https://docs.github.com/en/actions/deployment/security-hardening-your-deployments/about-security-hardening-with-openid-connect)
+- [AWS Configure Credentials Action](https://github.com/aws-actions/configure-aws-credentials)
+- [GitHub Actions ABAC](https://catnekaise.github.io/github-actions-abac-aws/cognito-identity/)

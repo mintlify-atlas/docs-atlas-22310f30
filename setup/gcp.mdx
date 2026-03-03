@@ -1,0 +1,431 @@
+---
+title: "GCP Setup"
+description: "Configure Digger with Google Cloud service accounts, Workload Identity Federation, and GCS storage"
+---
+
+This guide covers GCP-specific setup for Digger, including authentication methods, service account configuration, and storage setup.
+
+## Authentication Methods
+
+Digger supports two authentication methods with GCP:
+
+1. **Service Account Key** - JSON credentials file (quick setup)
+2. **Workload Identity Federation (Recommended)** - OIDC authentication (no static credentials)
+
+## Workload Identity Federation (Recommended)
+
+<Steps>
+
+### Create a Workload Identity Pool
+
+A Workload Identity Pool manages access from external identities. Best practice is one pool per non-GCP environment.
+
+From source `ce/gcp/federated-oidc-access.mdx:12-14`:
+
+```bash
+gcloud iam workload-identity-pools create github-wif-pool \
+  --location="global" \
+  --project=<PROJECT_ID>
+```
+
+### Create a Workload Identity Provider
+
+Links GitHub Actions with your GCP account. From `ce/gcp/federated-oidc-access.mdx:20-26`:
+
+```bash
+gcloud iam workload-identity-pools providers create-oidc githubwif \
+  --location="global" \
+  --workload-identity-pool="github-wif-pool" \
+  --issuer-uri="https://token.actions.githubusercontent.com" \
+  --attribute-mapping="attribute.actor=assertion.actor,google.subject=assertion.sub,attribute.repository=assertion.repository" \
+  --project=<PROJECT_ID>
+```
+
+### Create Service Account and Bind Policies
+
+From `ce/gcp/federated-oidc-access.mdx:32-43`:
+
+```bash
+# Create service account
+gcloud iam service-accounts create digger-github-actions \
+  --display-name="Service account for Digger GitHub Actions" \
+  --project=<PROJECT_ID>
+
+# Grant necessary roles (example: Compute Viewer)
+gcloud projects add-iam-policy-binding <PROJECT_ID> \
+  --member='serviceAccount:digger-github-actions@<PROJECT_ID>.iam.gserviceaccount.com' \
+  --role="roles/compute.admin"
+
+# Allow GitHub Actions to impersonate this service account
+gcloud iam service-accounts add-iam-policy-binding digger-github-actions@<PROJECT_ID>.iam.gserviceaccount.com \
+  --project=<PROJECT_ID> \
+  --role="roles/iam.workloadIdentityUser" \
+  --member="principalSet://iam.googleapis.com/projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/github-wif-pool/attribute.repository/<GITHUB_ORG>/<REPO_NAME>"
+```
+
+<Note>
+Replace `<PROJECT_ID>`, `<PROJECT_NUMBER>`, `<GITHUB_ORG>`, and `<REPO_NAME>` with your values.
+</Note>
+
+### Add Secrets to GitHub
+
+From `ce/gcp/federated-oidc-access.mdx:47-52`:
+
+1. Go to repository **Settings** → **Secrets and variables** → **Actions**
+2. Add these secrets:
+   - `GCP_WORKLOAD_IDENTITY_PROVIDER` - Full resource name:
+     ```
+     projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/github-wif-pool/providers/githubwif
+     ```
+   - `GCP_SERVICE_ACCOUNT` - Service account email:
+     ```
+     digger-github-actions@<PROJECT_ID>.iam.gserviceaccount.com
+     ```
+
+### Configure GitHub Actions Workflow
+
+From `action.yml:333-340` and `ce/gcp/federated-oidc-access.mdx:58-82`:
+
+```yaml
+name: Digger Workflow
+
+on:
+  pull_request:
+    branches: ["main"]
+    types: [opened, synchronize, reopened, closed]
+  issue_comment:
+    types: [created]
+
+jobs:
+  digger:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write      # Required for Workload Identity Federation
+      pull-requests: write
+
+    steps:
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          token_format: access_token
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: digger run
+        uses: diggerhq/digger@vLatest
+        with:
+          setup-google-cloud: true
+          google-workload-identity-provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          google-service-account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+        env:
+          GITHUB_CONTEXT: ${{ toJson(github) }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+</Steps>
+
+## Service Account Key Authentication
+
+<Warning>
+Service account keys are long-lived credentials. Workload Identity Federation is recommended for better security.
+</Warning>
+
+<Steps>
+
+### Create Service Account
+
+1. Go to **IAM & Admin** → **Service Accounts**
+2. Click **Create Service Account**
+3. Name: `digger-ci`
+4. Grant necessary roles (see [Permissions](#permissions) below)
+5. Click **Done**
+
+### Create and Download Key
+
+1. Click on the service account
+2. Go to **Keys** tab
+3. Click **Add Key** → **Create new key**
+4. Select **JSON**
+5. Click **Create** - the key file will download
+
+### Add Key to GitHub Secrets
+
+1. Copy the entire contents of the JSON key file
+2. Go to repository **Settings** → **Secrets and variables** → **Actions**
+3. Add secret named `GOOGLE_CREDENTIALS` with the JSON content
+
+### Configure Workflow
+
+From `action.yml:327-331`:
+
+```yaml
+steps:
+  - name: digger run
+    uses: diggerhq/digger@vLatest
+    with:
+      setup-google-cloud: true
+      google-auth-credentials: ${{ secrets.GOOGLE_CREDENTIALS }}
+    env:
+      GITHUB_CONTEXT: ${{ toJson(github) }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+</Steps>
+
+## Permissions
+
+### Terraform State Access
+
+Permissions needed for GCS backend:
+
+```bash
+# Grant Storage Object Admin on the state bucket
+gcloud projects add-iam-policy-binding <PROJECT_ID> \
+  --member='serviceAccount:digger-github-actions@<PROJECT_ID>.iam.gserviceaccount.com' \
+  --role="roles/storage.objectAdmin" \
+  --condition="expression=resource.name.startsWith('projects/_/buckets/my-terraform-state'),title=state-bucket-access"
+```
+
+### Infrastructure Provisioning
+
+Grant roles based on the resources your Terraform manages:
+
+```bash
+# Compute Engine
+gcloud projects add-iam-policy-binding <PROJECT_ID> \
+  --member='serviceAccount:digger-github-actions@<PROJECT_ID>.iam.gserviceaccount.com' \
+  --role="roles/compute.admin"
+
+# Cloud Storage
+gcloud projects add-iam-policy-binding <PROJECT_ID> \
+  --member='serviceAccount:digger-github-actions@<PROJECT_ID>.iam.gserviceaccount.com' \
+  --role="roles/storage.admin"
+
+# Networking
+gcloud projects add-iam-policy-binding <PROJECT_ID> \
+  --member='serviceAccount:digger-github-actions@<PROJECT_ID>.iam.gserviceaccount.com' \
+  --role="roles/compute.networkAdmin"
+```
+
+<Warning>
+Follow the principle of least privilege. Grant only the permissions your Terraform code requires.
+</Warning>
+
+## GCS Lock Storage (Backendless Mode)
+
+<Note>
+This setup is only required for backendless mode (`no-backend: true`). With the OpenTaco backend, locks are stored in the database.
+</Note>
+
+### Create Lock Bucket
+
+```bash
+# Create bucket
+gcloud storage buckets create gs://my-digger-locks \
+  --location=us-central1 \
+  --uniform-bucket-level-access
+
+# Enable versioning
+gcloud storage buckets update gs://my-digger-locks \
+  --versioning
+```
+
+### Configure Workflow
+
+From `action.yml:63-65`:
+
+```yaml
+steps:
+  - name: digger run
+    uses: diggerhq/digger@vLatest
+    with:
+      setup-google-cloud: true
+      google-lock-bucket: "my-digger-locks"
+```
+
+## GCS Plan Storage
+
+Store Terraform plans in Google Cloud Storage for collaboration and audit trails.
+
+### Create Plans Bucket
+
+```bash
+gcloud storage buckets create gs://my-terraform-plans \
+  --location=us-central1 \
+  --uniform-bucket-level-access
+```
+
+### Enable Encryption
+
+<CodeGroup>
+
+```bash Google-Managed Keys
+# Default encryption (automatic)
+gcloud storage buckets describe gs://my-terraform-plans
+```
+
+```bash Customer-Managed Keys (CMEK)
+# Create KMS key
+gcloud kms keyrings create terraform-keyring \
+  --location=us-central1
+
+gcloud kms keys create terraform-key \
+  --location=us-central1 \
+  --keyring=terraform-keyring \
+  --purpose=encryption
+
+# Set default encryption key
+gcloud storage buckets update gs://my-terraform-plans \
+  --default-encryption-key=projects/<PROJECT_ID>/locations/us-central1/keyRings/terraform-keyring/cryptoKeys/terraform-key
+```
+
+</CodeGroup>
+
+### Configure Workflow
+
+From `action.yml:157-159`:
+
+```yaml
+steps:
+  - name: digger run
+    uses: diggerhq/digger@vLatest
+    with:
+      setup-google-cloud: true
+      upload-plan-destination: "gcp"
+      upload-plan-destination-gcp-bucket: "my-terraform-plans"
+```
+
+## Advanced Configuration
+
+### Custom Audience for Workload Identity
+
+From `action.yml:57-59`:
+
+```yaml
+with:
+  google-workload-identity-provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+  google-workload-identity-provider-audience: "custom-audience"
+  google-service-account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+```
+
+### Multi-Project Setup
+
+```yaml
+strategy:
+  matrix:
+    project: [dev-project, staging-project, prod-project]
+
+steps:
+  - name: Set project
+    run: gcloud config set project ${{ matrix.project }}
+
+  - name: digger run
+    uses: diggerhq/digger@vLatest
+    with:
+      setup-google-cloud: true
+```
+
+## Complete Example
+
+Here's a complete workflow combining all elements, adapted from `ce/gcp/setting-up-gcp-+-gh-actions.mdx`:
+
+```yaml
+name: Digger GCP Workflow
+
+on:
+  pull_request:
+    branches: ["main"]
+    types: [opened, synchronize, reopened, closed]
+  issue_comment:
+    types: [created]
+
+jobs:
+  digger:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      pull-requests: write
+      issues: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          token_format: access_token
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: digger run
+        uses: diggerhq/digger@vLatest
+        with:
+          setup-google-cloud: true
+          google-workload-identity-provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          google-service-account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          google-lock-bucket: "my-digger-locks"
+          upload-plan-destination: "gcp"
+          upload-plan-destination-gcp-bucket: "my-terraform-plans"
+          setup-terraform: true
+        env:
+          GITHUB_CONTEXT: ${{ toJson(github) }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+## Validation
+
+From `action.yml:306-317`, Digger validates the configuration. Either `google-auth-credentials` or `google-workload-identity-provider` must be specified. When using Workload Identity, `google-service-account` is required.
+
+## Troubleshooting
+
+### Workload Identity Federation Errors
+
+**Error**: `Error 403: Permission denied on resource project`
+
+**Solution**: Verify the service account has the `iam.workloadIdentityUser` role bound correctly:
+
+```bash
+gcloud iam service-accounts get-iam-policy \
+  digger-github-actions@<PROJECT_ID>.iam.gserviceaccount.com
+```
+
+### Invalid Audience
+
+**Error**: `The size of mapped attribute exceeds the 127 bytes limit`
+
+**Solution**: Specify a custom audience to reduce token size:
+
+```yaml
+with:
+  google-workload-identity-provider-audience: "custom-aud"
+```
+
+Update the provider:
+
+```bash
+gcloud iam workload-identity-pools providers update-oidc githubwif \
+  --workload-identity-pool="github-wif-pool" \
+  --location="global" \
+  --attribute-condition="assertion.repository == '<GITHUB_ORG>/<REPO_NAME>'"
+```
+
+### Missing Configuration
+
+**Error**: `Either 'google-auth-credentials' or 'google-workload-identity-provider' input must be specified`
+
+**Solution**: Ensure you've provided one of the authentication methods in your workflow configuration.
+
+## Next Steps
+
+- [Configure GitHub Actions workflow](/setup/github-actions)
+- [Set up drift detection](/features/drift-detection)
+- [Configure plan storage](/setup/github-actions#plan-upload-destinations)

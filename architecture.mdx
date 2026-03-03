@@ -1,0 +1,549 @@
+---
+title: "Architecture"
+description: "Understanding Digger's two-component architecture: CLI and orchestrator working together"
+---
+
+Digger uses a simple two-component architecture that keeps Terraform execution in your CI while providing centralized orchestration for PR automation and drift detection.
+
+## Components overview
+
+Digger consists of two main components:
+
+<CardGroup cols={2}>
+  <Card
+    title="Digger CLI"
+    icon="terminal"
+  >
+    Runs inside your CI jobs, executes Terraform/OpenTofu commands, manages locks, and posts results back to PRs.
+  </Card>
+  
+  <Card
+    title="Digger Orchestrator"
+    icon="server"
+  >
+    Receives GitHub webhooks, determines which projects are affected, and triggers CI workflows with the right parameters.
+  </Card>
+</CardGroup>
+
+## Architecture diagram
+
+```mermaid
+graph TB
+    subgraph "GitHub"
+        PR[Pull Request]
+        Repo[Repository]
+        GHA[GitHub Actions]
+    end
+    
+    subgraph "Digger Cloud / Self-hosted"
+        Orch[Orchestrator Backend]
+        DB[(Database)]
+    end
+    
+    subgraph "GitHub Actions Runner"
+        CLI[Digger CLI]
+        TF[Terraform/OpenTofu]
+    end
+    
+    subgraph "Cloud Provider"
+        AWS[AWS/GCP/Azure]
+    end
+    
+    subgraph "Storage"
+        S3[State Backend<br/>S3/GCS/Azure]
+        Locks[Lock Table<br/>DynamoDB/GCS]
+    end
+    
+    PR -->|webhook| Orch
+    Orch -->|read config| Repo
+    Orch <-->|state| DB
+    Orch -->|trigger workflow_dispatch| GHA
+    GHA -->|run| CLI
+    CLI -->|execute| TF
+    TF -->|manage| AWS
+    CLI -->|read/write| S3
+    CLI -->|acquire/release| Locks
+    CLI -->|post comment| PR
+```
+
+## How it works
+
+### 1. Developer opens a pull request
+
+When you open a PR or push changes to an existing PR:
+
+1. GitHub sends a webhook to the Digger orchestrator
+2. Orchestrator fetches `digger.yml` from your repository
+3. Orchestrator analyzes changed files to determine affected projects
+4. Orchestrator triggers a `workflow_dispatch` event on your GitHub Actions workflow
+
+### 2. GitHub Actions runs the Digger CLI
+
+The workflow starts and:
+
+1. Checks out your code
+2. Sets up Terraform/OpenTofu
+3. Configures cloud provider authentication
+4. Runs the Digger CLI with the spec from the orchestrator
+
+### 3. Digger CLI executes Terraform
+
+The CLI:
+
+1. Acquires a PR-level lock (in addition to Terraform state locks)
+2. Runs `terraform init` and `terraform plan`
+3. Captures the plan output
+4. Releases the lock
+5. Posts the plan as a PR comment
+
+### 4. Developer applies changes
+
+When you comment `digger apply` on the PR:
+
+1. GitHub webhook triggers the orchestrator again
+2. Orchestrator triggers the workflow with an "apply" command
+3. Digger CLI runs `terraform apply`
+4. Results are posted back to the PR
+
+## Digger CLI
+
+The Digger CLI is a Go binary that runs inside your CI jobs. It's responsible for:
+
+### Core responsibilities
+
+- **Command execution** - Runs `terraform init`, `plan`, `apply`, and other Terraform commands
+- **Lock management** - Acquires and releases PR-level locks stored in DynamoDB/GCS
+- **Output handling** - Captures and formats Terraform output for PR comments
+- **State management** - Works with your existing Terraform state backend
+- **Policy enforcement** - Evaluates OPA policies before allowing operations
+
+### CLI modes
+
+The CLI can run in different modes:
+
+<Tabs>
+  <Tab title="Orchestrated mode (default)">
+    The CLI receives a run specification from the orchestrator:
+    
+    ```yaml
+    - uses: diggerhq/digger@vLatest
+      with:
+        digger-spec: ${{ inputs.spec }}
+    ```
+    
+    The spec contains:
+    - Which project to run
+    - What command to execute (plan/apply)
+    - PR metadata
+    - Comment context
+  </Tab>
+  
+  <Tab title="Manual mode">
+    Run specific commands without the orchestrator:
+    
+    ```yaml
+    - uses: diggerhq/digger@vLatest
+      with:
+        mode: manual
+        project: production
+        command: plan
+    ```
+    
+    Useful for:
+    - Testing
+    - Scheduled runs
+    - Drift detection
+  </Tab>
+  
+  <Tab title="No-backend mode">
+    Run without any orchestrator backend:
+    
+    ```yaml
+    - uses: diggerhq/digger@vLatest
+      with:
+        no-backend: true
+        mode: manual
+        project: production
+        command: plan
+    ```
+    
+    Completely standalone - no orchestrator needed.
+  </Tab>
+</Tabs>
+
+### Environment variables
+
+The CLI uses these key environment variables:
+
+```bash
+# Required for orchestrated mode
+GITHUB_TOKEN=ghp_xxx                    # GitHub API access
+GITHUB_CONTEXT={...}                    # Full GitHub event context
+
+# Optional orchestrator connection
+DIGGER_HOSTNAME=https://cloud.digger.dev
+DIGGER_TOKEN=dg_xxx
+DIGGER_ORGANISATION=my-org
+
+# Lock configuration
+AWS_S3_BUCKET=my-digger-locks           # For AWS lock backend
+GOOGLE_STORAGE_LOCK_BUCKET=my-bucket    # For GCP lock backend
+
+# Feature flags
+DISABLE_LOCKING=false                   # Disable PR-level locks
+ACCUMULATE_PLANS=false                  # Post all plans in one comment
+```
+
+See [Environment Variables](/configuration/environment-variables) for the complete reference.
+
+## Digger Orchestrator
+
+The orchestrator is a backend service (written in Go) that coordinates Terraform runs across your repositories.
+
+### Core responsibilities
+
+- **Webhook processing** - Receives and processes GitHub webhook events
+- **Project detection** - Analyzes changed files to determine affected Terraform projects
+- **Workflow triggering** - Triggers GitHub Actions workflows via `workflow_dispatch`
+- **Run coordination** - Manages concurrent runs and enforces ordering
+- **State persistence** - Tracks run history and lock state
+
+### Orchestrator architecture
+
+The orchestrator consists of several services:
+
+| Service | Purpose |
+|---------|----------|
+| **Backend** | Main API server, webhook handler, and workflow orchestration |
+| **Drift** | Schedules and manages drift detection runs |
+| **Database** | PostgreSQL database for run history and metadata |
+
+### Data flow
+
+```mermaid
+sequenceDiagram
+    participant GH as GitHub
+    participant Orch as Orchestrator
+    participant DB as Database
+    participant GHA as GitHub Actions
+    
+    GH->>Orch: Webhook (PR opened)
+    Orch->>GH: Fetch digger.yml
+    Orch->>Orch: Parse config
+    Orch->>Orch: Detect affected projects
+    Orch->>DB: Store run record
+    Orch->>GH: Trigger workflow_dispatch
+    GHA->>Orch: Fetch run spec
+    Orch-->>GHA: Return spec
+    GHA->>GHA: Execute Terraform
+    GHA->>GH: Post results
+    GHA->>Orch: Update run status
+    Orch->>DB: Update run record
+```
+
+### Deployment options
+
+<Tabs>
+  <Tab title="Digger Cloud">
+    Fully managed orchestrator hosted by Digger:
+    
+    - No infrastructure to manage
+    - Automatic updates
+    - Built-in monitoring
+    - Free tier available
+    
+    **Endpoint:** `https://cloud.digger.dev`
+    
+    <Note>
+      The cloud orchestrator only triggers workflows - your Terraform runs execute in your GitHub Actions, and cloud credentials never leave your CI environment.
+    </Note>
+  </Tab>
+  
+  <Tab title="Docker Compose">
+    Self-host using Docker Compose:
+    
+    ```bash
+    git clone https://github.com/diggerhq/digger.git
+    cd digger/self-hosting/docker-compose
+    
+    # Configure environment
+    cp orchestrator.env.example orchestrator.env
+    vim orchestrator.env
+    
+    # Start services
+    docker-compose up -d
+    ```
+    
+    Services included:
+    - Orchestrator backend
+    - PostgreSQL database
+    - Drift scheduler (optional)
+  </Tab>
+  
+  <Tab title="Kubernetes">
+    Deploy using Helm:
+    
+    ```bash
+    helm repo add digger https://diggerhq.github.io/helm-charts
+    helm install digger digger/digger \
+      --set orchestrator.githubAppId=123456 \
+      --set orchestrator.githubAppPrivateKey="$(cat private-key.pem)"
+    ```
+    
+    See [Kubernetes deployment](/self-hosting/kubernetes) for details.
+  </Tab>
+</Tabs>
+
+## Lock management
+
+Digger implements PR-level locks on top of Terraform's native state locks:
+
+### Why two levels of locks?
+
+Terraform state locks prevent concurrent state modifications, but they don't prevent:
+- Multiple PRs planning simultaneously
+- Race conditions between plan and apply
+- Conflicts from outdated plans
+
+### Lock storage backends
+
+<Tabs>
+  <Tab title="AWS (DynamoDB)">
+    Locks stored in DynamoDB table:
+    
+    ```yaml
+    - uses: diggerhq/digger@vLatest
+      with:
+        digger-spec: ${{ inputs.spec }}
+        setup-aws: true
+      env:
+        AWS_S3_BUCKET: my-digger-locks
+    ```
+    
+    Table structure:
+    - Primary key: `project-name`
+    - Attributes: `lock-id`, `acquired-at`, `pr-number`
+  </Tab>
+  
+  <Tab title="GCP (Cloud Storage)">
+    Locks stored as objects in GCS:
+    
+    ```yaml
+    - uses: diggerhq/digger@vLatest
+      with:
+        digger-spec: ${{ inputs.spec }}
+        setup-google-cloud: true
+      env:
+        GOOGLE_STORAGE_LOCK_BUCKET: my-digger-locks
+    ```
+  </Tab>
+</Tabs>
+
+### Lock lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> Unlocked
+    Unlocked --> Acquiring: digger plan
+    Acquiring --> Locked: lock acquired
+    Locked --> Executing: run terraform
+    Executing --> Releasing: command complete
+    Releasing --> Unlocked: lock released
+    
+    Acquiring --> Waiting: lock held by another PR
+    Waiting --> Acquiring: retry after delay
+    Waiting --> Failed: max retries exceeded
+    Failed --> [*]
+```
+
+See [PR-level Locks](/features/pr-level-locks) for more details.
+
+## State management
+
+Digger works with your existing Terraform state backend. It doesn't manage state itself.
+
+### Supported backends
+
+- **S3** (AWS)
+- **GCS** (Google Cloud)
+- **Azure Blob Storage**
+- **Terraform Cloud/Enterprise**
+- Any Terraform-supported backend
+
+### Example backend configuration
+
+```hcl terraform.tf
+terraform {
+  backend "s3" {
+    bucket         = "my-terraform-state"
+    key            = "prod/terraform.tfstate"
+    region         = "us-east-1"
+    encrypt        = true
+    dynamodb_table = "terraform-state-locks"
+  }
+}
+```
+
+<Note>
+  Digger's PR-level locks are **separate** from Terraform state locks. Both work together:
+  
+  1. Digger acquires PR-level lock (prevents concurrent PR operations)
+  2. Terraform acquires state lock (prevents concurrent state modifications)
+  3. Terraform executes commands
+  4. Terraform releases state lock
+  5. Digger releases PR-level lock
+</Note>
+
+## Security model
+
+Digger's architecture keeps credentials secure:
+
+### Credential isolation
+
+```mermaid
+graph LR
+    subgraph "Your Infrastructure"
+        GHA[GitHub Actions]
+        Creds[Cloud Credentials]
+        Cloud[Cloud Provider]
+    end
+    
+    subgraph "Digger Cloud"
+        Orch[Orchestrator]
+    end
+    
+    GHA -.->|triggers only| Orch
+    GHA -->|uses| Creds
+    GHA -->|manages| Cloud
+    Orch x-.->|never accesses| Creds
+    Orch x-.->|never accesses| Cloud
+```
+
+**Key points:**
+- Orchestrator never sees cloud credentials
+- Terraform runs in your CI environment
+- State files stay in your cloud account
+- Only workflow trigger events are sent to orchestrator
+
+### Authentication flow
+
+1. **GitHub App** - Authenticates orchestrator to GitHub API
+2. **GITHUB_TOKEN** - Gives CLI permission to post PR comments
+3. **Cloud credentials** - Stay in GitHub Actions secrets
+4. **Digger token** - Optional, for orchestrator API access
+
+## Performance and scaling
+
+### Parallel execution
+
+Multiple Terraform projects can run in parallel using CI concurrency:
+
+```yaml
+jobs:
+  digger-job:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # GitHub Actions runs these in parallel
+        project: [prod, staging, dev]
+```
+
+### Caching
+
+Speed up runs with provider plugin caching:
+
+```yaml
+- uses: diggerhq/digger@vLatest
+  with:
+    digger-spec: ${{ inputs.spec }}
+    cache-dependencies: true
+```
+
+See [Caching Strategies](/guides/caching-strategies) for optimization tips.
+
+## Monitoring and observability
+
+### GitHub Actions logs
+
+All Terraform output is captured in GitHub Actions logs:
+- Full plan/apply output
+- CLI debug information
+- Lock acquisition/release events
+
+### Orchestrator logs
+
+Orchestrator provides structured logs:
+
+```bash
+# Docker Compose
+docker-compose logs -f orchestrator
+
+# Kubernetes
+kubectl logs -f deployment/digger-orchestrator
+```
+
+### Metrics
+
+Key metrics to monitor:
+- Workflow trigger latency
+- Lock acquisition time
+- Plan/apply duration
+- Failure rates
+
+## Comparison with other architectures
+
+### Atlantis
+
+| Aspect | Digger | Atlantis |
+|--------|--------|----------|
+| **Execution** | In your CI | On Atlantis server |
+| **Infrastructure** | CI runners you already have | Separate server to maintain |
+| **Credentials** | Stay in CI | Stored on Atlantis server |
+| **Scaling** | CI concurrency | Single server bottleneck |
+| **State** | Your existing backend | Your existing backend |
+
+### Terraform Cloud
+
+| Aspect | Digger | Terraform Cloud |
+|--------|--------|----------------|
+| **Execution** | In your CI | On HashiCorp's infrastructure |
+| **Credentials** | Stay in CI | Uploaded to TFC |
+| **State** | Your choice | Managed by TFC |
+| **Cost** | CI compute only | Per-resource pricing |
+| **Control** | Full control | Managed service |
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card
+    title="Quickstart"
+    icon="rocket"
+    href="/quickstart"
+  >
+    Set up Digger in your repository
+  </Card>
+  
+  <Card
+    title="Configuration"
+    icon="gear"
+    href="/configuration/digger-yml"
+  >
+    Learn about digger.yml configuration
+  </Card>
+  
+  <Card
+    title="Self-hosting"
+    icon="server"
+    href="/self-hosting/overview"
+  >
+    Deploy your own orchestrator
+  </Card>
+  
+  <Card
+    title="Security"
+    icon="shield"
+    href="/guides/using-oidc"
+  >
+    Secure your setup with OIDC
+  </Card>
+</CardGroup>

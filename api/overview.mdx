@@ -1,0 +1,61 @@
+---
+title: 'API Overview'
+description: 'Introduction to the Digger Backend API'
+---
+
+## Overview
+
+The Digger Backend API provides programmatic access to manage your infrastructure projects, runs, and locks. The API follows REST principles and returns JSON responses.
+
+## Base URL
+
+The API is available at:
+
+```
+https://your-digger-instance.com/api
+```
+
+For self-hosted instances, replace `your-digger-instance.com` with your deployment URL.
+
+## API Versioning
+
+The current API is version 1 and is stable. Breaking changes will be introduced in new versions with appropriate notice.
+
+## Response Format
+
+All API responses are returned in JSON format. Successful responses return the requested data with a `200 OK` status code.
+
+### Success Response
+
+```json
+{
+  "result": [...]
+}
+```
+
+### Error Response
+
+Error responses include an appropriate HTTP status code and error message:
+
+```json
+{
+  "error": "Error message describing what went wrong"
+}
+```
+
+## Common HTTP Status Codes
+
+- `200 OK` - Request succeeded
+- `400 Bad Request` - Invalid request parameters
+- `401 Unauthorized` - Missing or invalid authentication
+- `403 Forbidden` - Insufficient permissions
+- `404 Not Found` - Resource not found
+- `500 Internal Server Error` - Server error
+
+## Rate Limiting
+
+API rate limits are applied per organization. Contact your administrator for specific rate limit information.
+
+## Pagination
+
+List endpoints return all results by default. For large datasets, results are ordered by creation date or name as specified in each endpoint.
